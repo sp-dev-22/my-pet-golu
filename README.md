@@ -1,6 +1,6 @@
 # Golu Study Buddy
 
-**Version 0.8.0** — your study buddy.
+**Version 0.9.0** — your study buddy.
 
 Golu is a study buddy, not just a pet. He lives on your home screen -
 drawn entirely with Canvas code, no image assets - and is powered by
@@ -45,7 +45,11 @@ read them back in the reader, and let him build you learning web apps and games.
 - **Web apps** - ask Golu (Web App Maker skill) to build a small learning web
   app or game: a 10-question quiz app, a Duolingo-style English game, a
   Read-Along-style reader. The app is one self-contained HTML file, saved to
-  the Library; tap Open to play it. When you finish, the app sends its result
+  the Library; tap Open to play it. Built in since 0.9.0: **SP Ai Agent 2.0**
+  - a full AI agent web app (chat, quiz, notes, flashcards, reminders, TTS)
+  - is already in the Library when you update; tap Open to use it. It asks
+  for its own Gemini API key inside the app (Master Settings), separate
+  from Golu's key in Settings. When you finish, the app sends its result
   (score, answers, time - whatever the app tracks) to Golu only if you choose
   to share it: after each result you can Share with Golu or Don't share, and
   remember the choice - or set it once in Settings > Web apps ("Ask each time"

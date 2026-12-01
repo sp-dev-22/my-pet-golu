@@ -44,9 +44,11 @@ public class MainActivity extends Activity implements PetView.Listener {
 
         // seed the built-in skills once, off the UI thread (the v0.6.0/v0.7.0/
         // v0.8.0 flags re-run seeding once on existing installs for the new
-        // skills and prompt updates)
+        // skills and prompt updates; the v0.9.0 flag seeds the built-in
+        // SP Ai Agent web app into the Library once)
         if (!Prefs.isSkillsSeeded(this) || !Prefs.isSkillsSeededV60(this)
-                || !Prefs.isSkillsSeededV70(this) || !Prefs.isSkillsSeededV80(this)) {
+                || !Prefs.isSkillsSeededV70(this) || !Prefs.isSkillsSeededV80(this)
+                || !Prefs.isWebAppSeededV90(this)) {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -55,6 +57,7 @@ public class MainActivity extends Activity implements PetView.Listener {
                     Prefs.setSkillsSeededV60(MainActivity.this);
                     Prefs.setSkillsSeededV70(MainActivity.this);
                     Prefs.setSkillsSeededV80(MainActivity.this);
+                    BuiltinWebApps.seed(MainActivity.this);
                 }
             }).start();
         }

@@ -29,7 +29,8 @@ import java.util.Locale;
 
 /**
  * Plays an AI-made web app from the Library in a WebView. The HTML is
- * loaded from the local database only (loadDataWithBaseURL, no base URL),
+ * loaded from the local database only (loadDataWithBaseURL with the local
+ * https://golu.local/ origin, so IndexedDB and localStorage work),
  * all navigation is blocked, and the page gets exactly ONE bridge call:
  * window.Golu.sendResult(jsonString), fired once by the app when the user
  * reaches its end trigger. The result JSON has no fixed schema - the AI
@@ -52,6 +53,16 @@ public class WebAppActivity extends Activity {
             + "Reply in the same language the user uses.";
 
     private static final String RESULTS_CHAT_TITLE = "Web App Results";
+
+    /**
+     * Base URL for local web apps: a real https origin, so IndexedDB and
+     * localStorage work inside the WebView. loadDataWithBaseURL(null, ...)
+     * gives the page an opaque origin, where IndexedDB fails - the built-in
+     * SP Ai Agent awaits IndexedDB on boot and would stay stuck on its
+     * loading screen. Navigation is still blocked (see below), and the
+     * page can reach nothing on the device except the Golu bridge.
+     */
+    private static final String LOCAL_BASE_URL = "https://golu.local/";
 
     private AiDb aiDb;
     private AppDb appDb;
@@ -208,7 +219,7 @@ public class WebAppActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
 
-        webView.loadDataWithBaseURL(null, item.content, "text/html", "UTF-8", null);
+        webView.loadDataWithBaseURL(LOCAL_BASE_URL, item.content, "text/html", "UTF-8", null);
     }
 
     /** Restarts the app from the beginning; a new play-through may send a new result. */
@@ -216,7 +227,7 @@ public class WebAppActivity extends Activity {
         resultReceived = false;
         if (loadingView != null) loadingView.setVisibility(View.VISIBLE);
         if (webView != null && item != null) {
-            webView.loadDataWithBaseURL(null, item.content, "text/html", "UTF-8", null);
+            webView.loadDataWithBaseURL(LOCAL_BASE_URL, item.content, "text/html", "UTF-8", null);
         }
     }
 
