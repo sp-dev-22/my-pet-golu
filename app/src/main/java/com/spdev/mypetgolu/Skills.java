@@ -394,6 +394,30 @@ public final class Skills {
     }
 
     /**
+     * The [MEMORY:] / [REMINDER:] instructions, appended by effectivePrompt()
+     * itself on every non-strict call. They also live inside defaultPrompt()
+     * (fresh installs), but the stored skill prompt on an upgraded install
+     * is the OLD text without them - and Skills.seed() only runs when a
+     * version flag is unset - so appending here is what makes memory work
+     * on existing installs (v0.9.1 bug: the instruction never reached
+     * Gemini after upgrading from v0.9.0, so no [MEMORY:] marker was ever
+     * emitted and nothing was saved, while "Suggest from chats" still
+     * worked because it uses its own prompt).
+     */
+    private static final String MARKER_INSTRUCTIONS =
+            "If the student shares a durable fact about themselves (their name, exam, "
+                    + "subjects, goals, likes or dislikes, or a preference), also write it on its "
+                    + "own line as [MEMORY: short fact] in the same language they used, one line "
+                    + "per fact, in addition to your normal reply. Only facts worth remembering - "
+                    + "never anything from a quiz, a file, or a one-off question. "
+                    + "If the student asks you to remind them about something at a specific "
+                    + "date and time, also write it on its own line as "
+                    + "[REMINDER: YYYY-MM-DD HH:mm | short reminder text], one line per "
+                    + "reminder, in addition to your normal reply. Use the 24-hour clock "
+                    + "and the Asia/Kolkata date and time, and only add a reminder the "
+                    + "student actually asked for - never invent one.";
+
+    /**
      * The system prompt actually sent to Gemini: the skill prompt plus the
      * AI memory facts (when memory is enabled).
      */
@@ -429,8 +453,19 @@ public final class Skills {
             String mem = db.memoryBlock();
             if (!mem.isEmpty()) base = base + mem;
         }
-        if (!needsJsonMode(skills) && libraryKindForSkills(skills) == null
-                && base.contains("[REMINDER:")) {
+        // Marker instructions live here, not only in defaultPrompt(): a
+        // stored skill prompt (or a creator skill's prompt) may not contain
+        // them, and Gemini can only emit [MEMORY:]/[REMINDER:] markers it
+        // was told about. Appended only on the plain-Tutor path - creator
+        // skills demand a strict output format (JSON-only / HTML-only /
+        // numbered Q&A), and a marker line would pollute it. The contains()
+        // check keeps fresh installs (whose stored Tutor prompt already has
+        // the same instructions) from getting them twice.
+        boolean strictOutput = needsJsonMode(skills) || libraryKindForSkills(skills) != null;
+        if (!strictOutput && !base.contains("[MEMORY:")) {
+            base = base + "\n\n" + MARKER_INSTRUCTIONS;
+        }
+        if (!strictOutput && base.contains("[REMINDER:")) {
             // the AI needs today's date to work out a reminder date; only
             // added where the [REMINDER:] instruction lives and no creator
             // skill demands a strict output format (JSON / HTML-only)

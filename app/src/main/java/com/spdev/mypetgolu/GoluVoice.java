@@ -50,6 +50,11 @@ public class GoluVoice {
     private SpeechRecognizer recognizer;
     private SttListener sttListener;
     private boolean listening = false;
+    // Session id, bumped every time the recognizer is destroyed: a
+    // destroyed recognizer can still deliver one late onError/onResults,
+    // and without this the stale callback would land on the NEW session's
+    // listener (its generation already matches) and kill the mic.
+    private int sttSession = 0;
 
     // continuous listening: restart the recognizer on silence/timeout
     // until the deadline, so the mic keeps listening for the whole set
@@ -57,6 +62,24 @@ public class GoluVoice {
     private boolean continuous = false;
     private long listenDeadline = 0;
     private String listenLang = "";
+    // Consecutive BUSY / CLIENT / NETWORK failures with no healthy pass
+    // in between. A recognizer that is still busy fails its next start
+    // instantly, so retrying it every 250 ms spins a tight loop that
+    // flips the mic on-off every second (v0.9.1 bug) - those errors get
+    // a growing backoff instead. Clean silence ends (NO_MATCH /
+    // SPEECH_TIMEOUT) are the normal case in a quiet room and restart
+    // at once, with no gap, so the mic stays effectively open.
+    private int busyStreak = 0;
+
+    private long restartDelayFor(int error) {
+        if (error == SpeechRecognizer.ERROR_NO_MATCH
+                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            busyStreak = 0;
+            return 0;
+        }
+        busyStreak++;
+        return Math.min(1000L * busyStreak, 5000L);
+    }
     private final Runnable restartRunnable = new Runnable() {
         @Override
         public void run() {
@@ -287,15 +310,20 @@ public class GoluVoice {
     /** Creates the recognizer (once) and wires its listener. */
     private void ensureRecognizer() {
         if (recognizer != null) return;
+        final int mySession = sttSession;
         recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override
             public void onReadyForSpeech(Bundle params) {
+                if (mySession != sttSession) return;
                 listening = true;
+                busyStreak = 0;
             }
 
             @Override
             public void onBeginningOfSpeech() {
+                if (mySession != sttSession) return;
+                busyStreak = 0;
             }
 
             @Override
@@ -308,16 +336,23 @@ public class GoluVoice {
 
             @Override
             public void onEndOfSpeech() {
+                if (mySession != sttSession) return;
                 listening = false;
             }
 
             @Override
             public void onError(int error) {
+                if (mySession != sttSession) return;
                 listening = false;
                 if (continuous && isRestartable(error)) {
-                    // no speech yet: restart while time remains
+                    // A quiet room ends every pass after 1-2 s of silence
+                    // (NO_MATCH / SPEECH_TIMEOUT): restart at once, with
+                    // no 250 ms gap, so the mic never visibly drops out.
+                    // A BUSY / CLIENT / NETWORK failure means the service
+                    // is stuck, not silent - hammering it every 250 ms
+                    // just spins the mic on-off, so back off instead.
                     if (System.currentTimeMillis() < listenDeadline) {
-                        main.postDelayed(restartRunnable, 250);
+                        main.postDelayed(restartRunnable, restartDelayFor(error));
                     } else {
                         continuous = false;
                         postSttError("TIMEOUT");
@@ -339,6 +374,7 @@ public class GoluVoice {
 
             @Override
             public void onResults(Bundle results) {
+                if (mySession != sttSession) return;
                 listening = false;
                 continuous = false;
                 main.removeCallbacks(restartRunnable);
@@ -392,7 +428,11 @@ public class GoluVoice {
         } catch (Exception e) {
             listening = false;
             if (continuous && System.currentTimeMillis() < listenDeadline) {
-                main.postDelayed(restartRunnable, 400);
+                // startListening itself failed (service busy): back off
+                // instead of retrying every 400 ms in a tight loop
+                busyStreak++;
+                main.postDelayed(restartRunnable,
+                        Math.min(1000L * busyStreak, 5000L));
             } else {
                 continuous = false;
                 postSttError("Could not start listening.");
@@ -409,6 +449,7 @@ public class GoluVoice {
      */
     public void cancelListening() {
         continuous = false;
+        sttSession++;
         main.removeCallbacks(restartRunnable);
         if (recognizer != null) {
             try {

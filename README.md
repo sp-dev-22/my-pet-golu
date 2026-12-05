@@ -1,6 +1,13 @@
 # Golu Study Buddy
 
-**Version 0.9.1** — your study buddy.
+**Version 0.9.2** — your study buddy.
+
+New in 0.9.2: **AI-written memory, fixed on upgraded installs** (v0.9.1 only
+worked on fresh installs - the [MEMORY:] instruction is now added to every
+Tutor reply request, so Golu saves facts you share even when updating from
+an older version), and **Talk mic, fixed** (the mic no longer flips on-off
+every 1-2 seconds in a quiet room: silence restarts the listener at once
+with no gap, and a stuck recognizer backs off instead of spinning).
 
 New in 0.9.1: **Night mode** (Settings > Appearance: Light / Dark / System,
 warm dark colours; other screens pick it up the next time you open them),

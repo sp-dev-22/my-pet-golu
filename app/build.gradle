@@ -10,8 +10,8 @@ android {
         applicationId "com.spdev.mypetgolu"
         minSdk 21
         targetSdk 34
-        versionCode 11
-        versionName "0.9.1"
+        versionCode 12
+        versionName "0.9.2"
     }
 
     // Stable debug key: when the repo's debug.keystore exists (CI restores it

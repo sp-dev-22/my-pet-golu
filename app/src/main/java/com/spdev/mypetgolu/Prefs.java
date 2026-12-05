@@ -41,6 +41,7 @@ public final class Prefs {
     private static final String K_SKILLS_SEEDED_V70 = "skills_seeded_v70";
     private static final String K_SKILLS_SEEDED_V80 = "skills_seeded_v80";
     private static final String K_WEBAPP_SEEDED_V90 = "webapp_seeded_v90";
+    private static final String K_SKILLS_SEEDED_V92 = "skills_seeded_v92";
 
     private static final String K_API_KEY = "api_key";
     private static final String K_MODEL_AGENT = "model_agent";
@@ -319,6 +320,21 @@ public final class Prefs {
 
     public static void setWebAppSeededV90(Context c) {
         sp(c).edit().putBoolean(K_WEBAPP_SEEDED_V90, true).apply();
+    }
+
+    /**
+     * v0.9.2 re-seed (refreshes the built-in prompts on existing installs).
+     * Same pattern as the v0.6.0-v0.9.0 flags: the v0.9.1 prompt refresh
+     * never ran on upgraded installs because every older flag was already
+     * set, so the stored Tutor prompt stayed the v0.9.0 text without the
+     * [MEMORY:]/[REMINDER:] instructions.
+     */
+    public static boolean isSkillsSeededV92(Context c) {
+        return sp(c).getBoolean(K_SKILLS_SEEDED_V92, false);
+    }
+
+    public static void setSkillsSeededV92(Context c) {
+        sp(c).edit().putBoolean(K_SKILLS_SEEDED_V92, true).apply();
     }
 
     public static boolean isConvMicOn(Context c) {
@@ -614,6 +630,7 @@ public final class Prefs {
             o.put("skills_seeded_v70", p.getBoolean(K_SKILLS_SEEDED_V70, false));
             o.put("skills_seeded_v80", p.getBoolean(K_SKILLS_SEEDED_V80, false));
             o.put("webapp_seeded_v90", p.getBoolean(K_WEBAPP_SEEDED_V90, false));
+            o.put("skills_seeded_v92", p.getBoolean(K_SKILLS_SEEDED_V92, false));
         } catch (Exception ignored) {
             // org.json only throws for invalid values; these are all plain types
         }
@@ -666,6 +683,7 @@ public final class Prefs {
         if (o.has("skills_seeded_v70")) e.putBoolean(K_SKILLS_SEEDED_V70, o.optBoolean("skills_seeded_v70", false));
         if (o.has("skills_seeded_v80")) e.putBoolean(K_SKILLS_SEEDED_V80, o.optBoolean("skills_seeded_v80", false));
         if (o.has("webapp_seeded_v90")) e.putBoolean(K_WEBAPP_SEEDED_V90, o.optBoolean("webapp_seeded_v90", false));
+        if (o.has("skills_seeded_v92")) e.putBoolean(K_SKILLS_SEEDED_V92, o.optBoolean("skills_seeded_v92", false));
         // NOTE: "api_key" is never read here, on purpose.
         e.apply();
     }
