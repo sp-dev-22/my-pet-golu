@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -13,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.OutputStream;
 import java.util.List;
 
 /**
@@ -26,6 +28,8 @@ import java.util.List;
  * anywhere here. Speech stays in Talk mode only.
  */
 public class ReaderActivity extends Activity {
+
+    private static final int REQ_ITEM_PDF = 2301;
 
     private AiDb db;
     private long itemId;
@@ -87,6 +91,47 @@ public class ReaderActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_ITEM_PDF || resultCode != RESULT_OK
+                || data == null || data.getData() == null || item == null) return;
+        final Uri uri = data.getData();
+        // the PDF is built off the UI thread, like the Library export
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                OutputStream out = null;
+                try {
+                    out = getContentResolver().openOutputStream(uri);
+                    if (out == null) {
+                        throw new Exception("Could not write to the selected location.");
+                    }
+                    DataPort.writeItemPdf(item, out);
+                    msg = "PDF saved";
+                } catch (Exception e) {
+                    String m = e.getMessage();
+                    msg = "Export failed: " + (m == null || m.isEmpty() ? "unknown error" : m);
+                } finally {
+                    if (out != null) {
+                        try {
+                            out.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                final String toast = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!destroyed) Ui.toast(ReaderActivity.this, toast);
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void buildUi() {
         LinearLayout root = Ui.column(this);
         root.addView(Ui.topBar(this, item.title), Ui.matchWrap());
@@ -101,6 +146,34 @@ public class ReaderActivity extends Activity {
         sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
         root.addView(sub, Ui.matchWrap());
 
+        // per-note actions: one note per PDF (DataPort.writeItemPdf),
+        // and Share sends the note as text
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 2));
+        TextView pdfBtn = Ui.button(this, "Download PDF", Ui.BLUE);
+        pdfBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                DataPort.launchCreate(ReaderActivity.this, REQ_ITEM_PDF,
+                        DataPort.exportFileName("note", "pdf"), "application/pdf");
+            }
+        });
+        LinearLayout.LayoutParams pdfLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pdfLp.rightMargin = Ui.dp(this, 6);
+        actions.addView(pdfBtn, pdfLp);
+        TextView shareBtn = Ui.button(this, "Share", Ui.GREEN);
+        shareBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shareNote();
+            }
+        });
+        actions.addView(shareBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(actions, Ui.matchWrap());
+
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -114,7 +187,8 @@ public class ReaderActivity extends Activity {
         if (AiDb.KIND_WEBAPP.equals(kind)) {
             // a web app is played, not read: hand over to the player
             TextView note = new TextView(this);
-            note.setText("This is a web app made by Golu. Tap Open to play it.");
+            note.setText("This is a web app made by " + Prefs.getBuddyName(this)
+                    + ". Tap Open to play it.");
             note.setTextSize(15f);
             note.setTextColor(Ui.INK);
             body.addView(note, Ui.matchWrap());
@@ -352,6 +426,17 @@ public class ReaderActivity extends Activity {
         tv.setTextSize(15f);
         tv.setTextColor(Ui.INK);
         body.addView(tv, Ui.matchWrap());
+    }
+
+    /** Shares the note as plain text (title + cleaned content). */
+    private void shareNote() {
+        if (item == null) return;
+        String text = item.title + "\n\n" + ContentUtil.cleanMarkdown(item.content);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, item.title);
+        send.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(send, "Share note"));
     }
 
     private View spacer() {

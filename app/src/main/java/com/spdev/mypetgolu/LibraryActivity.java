@@ -163,7 +163,8 @@ public class LibraryActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView emptyView = Ui.empty(this,
-                "Library is empty.\nAsk Golu (Quiz Maker, Flashcard Maker,\nOne Liner Maker, Questions Asker\nor Web App Maker) to create something!");
+                "Library is empty.\nAsk " + Prefs.getBuddyName(this)
+                        + " (Quiz Maker, Flashcard Maker,\nOne Liner Maker, Questions Asker, Notes Maker\nor Web App Maker) to create something!");
         root.addView(emptyView, Ui.matchWrap());
         listView.setEmptyView(emptyView);
 
@@ -342,9 +343,10 @@ public class LibraryActivity extends Activity {
         if (AiDb.KIND_WEBAPP.equals(item.kind)) {
             // never dump the raw HTML: a short card with an Open button
             TextView tv = new TextView(this);
-            tv.setText("A web app made by Golu. Tap Open to play it - when you "
-                    + "finish, you choose whether to share your result with Golu "
-                    + "for feedback.");
+            tv.setText("A web app made by " + Prefs.getBuddyName(this)
+                    + ". Tap Open to play it - when you "
+                    + "finish, you choose whether to share your result with "
+                    + Prefs.getBuddyName(this) + " for feedback.");
             tv.setTextSize(14f);
             tv.setTextColor(Ui.INK);
             tv.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));

@@ -1,6 +1,17 @@
 # Golu Study Buddy
 
-**Version 0.9.2** — your study buddy.
+**Version 0.9.3** — your study buddy.
+
+New in 0.9.3: **Talk mic is now single-shot, by request** (continuous
+listening removed entirely — tap Mic once for one listening pass, tap again
+for the next turn; no more on-off flicker), **multiple custom reminders**
+(Golu now gets today's date, day and time with every request and can set
+several reminders with different times and custom titles in one reply),
+**Notes Maker skill** (7th skill — notes auto-save to the Library, and the
+reader now has per-note Download PDF + Share), **custom buddy name**
+(Settings > Buddy — Golu can be renamed, and the name is used in prompts,
+greetings and Talk), and **Girl voice + persona** (Girl mode now speaks as
+a girl and auto-picks a female TTS voice when the phone has one).
 
 New in 0.9.2: **AI-written memory, fixed on upgraded installs** (v0.9.1 only
 worked on fresh installs - the [MEMORY:] instruction is now added to every

@@ -33,11 +33,12 @@ import java.util.List;
 /**
  * Single persistent voice conversation with Golu ("Talk").
  * Talk by typing or by mic, Golu replies with text and voice (TTS)
- * with lip-sync. Two toggles control mic and voice. The mic listens
- * continuously while it is on: it re-listens after each silence gap
- * and again after Golu finishes speaking, until the user turns the
- * mic off or leaves Talk. Up to 10 files can be attached from
- * folders or the Library.
+ * with lip-sync. Two toggles control mic and voice. The mic is
+ * single-shot: one tap starts one listening pass, which ends as soon
+ * as Golu hears a result, hears nothing, or hits an error - the user
+ * taps Mic again for the next turn. Nothing re-starts listening on
+ * its own, not after Golu finishes speaking and not on silence.
+ * Up to 10 files can be attached from folders or the Library.
  */
 public class ConversationActivity extends Activity {
 
@@ -74,18 +75,10 @@ public class ConversationActivity extends Activity {
     private boolean busy = false;
     private boolean destroyed = false;
 
-    // Continuous mic session: true from the moment the user taps Mic
-    // until they tap it again, turn the Mic chip off, or leave Talk.
-    // Every auto-restart path checks this, so a stale TTS / STT
-    // callback can never revive listening after the mic was stopped.
-    private boolean micWanted = false;
-    // Generation of the current listen session: every start/stop bumps
-    // it, so a late STT callback from a previous session is ignored.
+    // Generation of the current listen pass: every start/stop bumps
+    // it, so a late STT callback from a previous pass is ignored.
+    // This is only a stale-callback guard - nothing auto-restarts.
     private int listenGeneration = 0;
-    // One continuous-listen session lasts this long (effectively until
-    // the user stops it); GoluVoice restarts the recognizer on silence
-    // / NOMATCH / BUSY while the deadline has not passed.
-    private static final long LISTEN_SESSION_MS = 8L * 60 * 60 * 1000;
 
     // ------------------------------------------------------------- lifecycle
 
@@ -120,15 +113,11 @@ public class ConversationActivity extends Activity {
             @Override
             public void onDone(String id) {
                 pet.setSpeaking(false);
-                // Golu finished speaking: if the mic session is still
-                // armed, listen for the user's next turn
-                maybeResumeListening();
             }
 
             @Override
             public void onError(String id) {
                 pet.setSpeaking(false);
-                maybeResumeListening();
             }
         });
 
@@ -139,18 +128,23 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (voice != null) voice.setTtsLanguage(Prefs.getTtsLocale(this));
+        if (voice != null) {
+            voice.setTtsLanguage(Prefs.getTtsLocale(this));
+            // the gender may have changed in the Buddy panel / Settings
+            // while Talk sat in the back stack: re-pick the voice
+            voice.applyGenderVoice();
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         // Leaving Talk (Home, Back, another screen, a call) stops the
-        // mic: a paused Talk must not keep listening or auto-restart
-        // in the background. The user taps Mic again when they return.
+        // mic: a paused Talk must not keep listening in the background.
+        // The user taps Mic again when they return.
         // (The permission dialog also pauses us; granting the mic
-        // re-arms it via onRequestPermissionsResult.)
-        stopMicSession();
+        // starts one pass via onRequestPermissionsResult.)
+        stopMic();
     }
 
     @Override
@@ -158,6 +152,11 @@ public class ConversationActivity extends Activity {
         destroyed = true;
         if (voice != null) voice.shutdownAll();
         super.onDestroy();
+    }
+
+    /** The idle status line, with the buddy's current name. */
+    private String idleStatusText() {
+        return "Talk to " + Prefs.getBuddyName(this) + " - tap the mic or type below";
     }
 
     // -------------------------------------------------------------------- UI
@@ -174,7 +173,7 @@ public class ConversationActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 140)));
 
         status = new TextView(this);
-        status.setText("Talk to Golu - tap the mic or type below");
+        status.setText(idleStatusText());
         status.setTextSize(13f);
         status.setTextColor(Ui.MUTED);
         status.setGravity(Gravity.CENTER);
@@ -188,7 +187,8 @@ public class ConversationActivity extends Activity {
         list.setDividerHeight(0);
         list.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
         TextView listEmpty = Ui.empty(this,
-                "No messages yet\nSay hello to Golu to start talking");
+                "No messages yet\nSay hello to " + Prefs.getBuddyName(this)
+                        + " to start talking");
         list.setEmptyView(listEmpty);
         list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
@@ -222,10 +222,10 @@ public class ConversationActivity extends Activity {
                 Prefs.setConvMicOn(ConversationActivity.this,
                         !Prefs.isConvMicOn(ConversationActivity.this));
                 if (!Prefs.isConvMicOn(ConversationActivity.this)) {
-                    // Mic OFF stops any in-flight listening and disarms
-                    // auto-restart; turning it back on does not restart
-                    // listening by itself - tap the Mic button for that
-                    stopMicSession();
+                    // Mic OFF stops any in-flight listening; turning it
+                    // back on does not start listening by itself -
+                    // tap the Mic button for that
+                    stopMic();
                 }
                 refreshToggles();
             }
@@ -304,7 +304,7 @@ public class ConversationActivity extends Activity {
         input = new EditText(this);
         input.setSingleLine(true);
         input.setTextSize(14f);
-        input.setHint("Type to Golu...");
+        input.setHint("Type to " + Prefs.getBuddyName(this) + "...");
         input.setHintTextColor(Ui.MUTED);
         input.setTextColor(Ui.INK);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -577,7 +577,7 @@ public class ConversationActivity extends Activity {
         int attachCount = attachedFiles.size() + attachedItems.size();
         if (text.isEmpty() && attachCount == 0) return;
         if (busy) {
-            Ui.toast(this, "Wait - Golu is still replying");
+            Ui.toast(this, "Wait - " + Prefs.getBuddyName(this) + " is still replying");
             return;
         }
         if (!Prefs.hasApiKey(this)) {
@@ -597,7 +597,7 @@ public class ConversationActivity extends Activity {
         refreshTranscript();
 
         busy = true;
-        status.setText("Golu is thinking...");
+        status.setText(Prefs.getBuddyName(this) + " is thinking...");
 
         final List<UserDb.UserFile> files = new ArrayList<>(attachedFiles);
         final List<AiDb.Item> items = new ArrayList<>(attachedItems);
@@ -661,7 +661,7 @@ public class ConversationActivity extends Activity {
                                                 ConversationActivity.this, remParsed.reminders);
                                         clearAttachments();
                                         refreshTranscript();
-                                        status.setText("Talk to Golu - tap the mic or type below");
+                                        status.setText(idleStatusText());
                                         if (remembered > 0) {
                                             Ui.toast(ConversationActivity.this, remembered == 1
                                                     ? "Yaad rakh liya"
@@ -672,13 +672,7 @@ public class ConversationActivity extends Activity {
                                         }
                                         if (Prefs.isConvTtsOn(ConversationActivity.this)
                                                 && voice != null) {
-                                            // TTS onDone resumes listening (see the
-                                            // TtsListener set up in onCreate)
                                             voice.speak(clean, "conv");
-                                        } else {
-                                            // voice replies off: no TTS onDone is
-                                            // coming, so resume listening at once
-                                            maybeResumeListening();
                                         }
                                     }
 
@@ -686,12 +680,9 @@ public class ConversationActivity extends Activity {
                                     public void onError(String message) {
                                         busy = false;
                                         if (destroyed) return;
-                                        status.setText("Talk to Golu - tap the mic or type below");
+                                        status.setText(idleStatusText());
                                         Ui.showErrorDialog(ConversationActivity.this,
                                                 "Gemini error", message);
-                                        // keep the mic session alive so the
-                                        // user can speak their question again
-                                        maybeResumeListening();
                                     }
                                 });
                     }
@@ -708,10 +699,9 @@ public class ConversationActivity extends Activity {
             return;
         }
         if (voice == null) return;
-        if (micWanted) {
-            // session armed (listening now, or waiting between passes /
-            // while Golu replies): tapping Mic stops the whole session
-            stopMicSession();
+        if (voice.isListening()) {
+            // a pass is live: tapping Mic stops it
+            stopMic();
             return;
         }
         if (Build.VERSION.SDK_INT >= 23
@@ -720,77 +710,59 @@ public class ConversationActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
             return;
         }
-        startContinuousListening();
+        startSingleListening();
     }
 
     /**
-     * Starts one continuous listen session: GoluVoice restarts the
-     * recognizer on silence / NOMATCH / BUSY until a real result
-     * arrives, and Talk re-listens after Golu's reply (TTS onDone, or
-     * at once when voice replies are off) until the user stops the mic.
+     * Starts one single-shot listen pass: the mic listens once and
+     * stops when Golu hears a result, hears nothing, or hits an
+     * error. The next turn needs a fresh tap on Mic - nothing here,
+     * in GoluVoice, or in the TTS / Gemini callbacks restarts it.
      */
-    private void startContinuousListening() {
+    private void startSingleListening() {
         if (voice == null || destroyed) return;
         if (voice.isListening()) return;
         if (!GoluVoice.isSttAvailable(this)) {
             Ui.toast(this, "Speech recognition is not available on this device");
             return;
         }
-        micWanted = true;
         final int generation = ++listenGeneration;
         status.setText("Listening… speak now");
         micButton.setText("Listening…");
-        voice.startListeningUntil(Prefs.getSttTag(this), LISTEN_SESSION_MS,
+        voice.startListening(Prefs.getSttTag(this),
                 new GoluVoice.SttListener() {
                     @Override
                     public void onResult(String text) {
-                        // stale callback from an earlier session: ignore
+                        // stale callback from an earlier pass: ignore
                         if (generation != listenGeneration || destroyed) return;
-                        // session stays armed: listening resumes after
-                        // Golu answers (see onOk / TTS onDone)
+                        // pass over: mic back to idle, then send the text
+                        micButton.setText("Mic");
+                        status.setText(idleStatusText());
                         sendText(text);
                     }
 
                     @Override
                     public void onError(String message) {
-                        // stale callback from an earlier session: ignore
+                        // stale callback from an earlier pass: ignore
                         if (generation != listenGeneration || destroyed) return;
-                        // continuous mode already restarts inside GoluVoice
-                        // on silence / NOMATCH / BUSY, so reaching here
-                        // means listening really ended (timeout, no
-                        // permission, recognizer failure)
-                        micWanted = false;
+                        // pass over: mic back to idle
                         micButton.setText("Mic");
-                        status.setText("Talk to Golu - tap the mic or type below");
-                        if (!"TIMEOUT".equals(message)) {
+                        status.setText(idleStatusText());
+                        // NOMATCH is just "didn't hear anything" - the
+                        // status line already says to tap Mic again
+                        if (!"NOMATCH".equals(message)) {
                             Ui.toast(ConversationActivity.this, message);
                         }
                     }
                 });
     }
 
-    /**
-     * Re-listens after Golu's reply, but only if the user still wants
-     * the mic: the micWanted guard stops a stale TTS callback reviving
-     * listening after Mic was turned off or the user left Talk.
-     */
-    private void maybeResumeListening() {
-        if (!micWanted || destroyed || voice == null) return;
-        if (!Prefs.isConvMicOn(this)) {
-            micWanted = false;
-            return;
-        }
-        if (voice.isListening()) return;
-        startContinuousListening();
-    }
-
-    /** Stops any in-flight listening, disarms auto-restart and resets the mic UI. */
-    private void stopMicSession() {
-        micWanted = false;
+    /** Stops any in-flight listening pass and resets the mic UI. */
+    private void stopMic() {
         listenGeneration++;
         if (voice != null) voice.cancelListening();
         if (micButton != null) micButton.setText("Mic");
-        if (status != null) status.setText("Talk to Golu - tap the mic or type below");
+        if (status != null) status.setText(idleStatusText());
     }
 
     @Override
@@ -799,7 +771,7 @@ public class ConversationActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_AUDIO) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startContinuousListening();
+                startSingleListening();
             } else {
                 Ui.toast(this, "Mic denied - you can still type");
             }

@@ -4,10 +4,11 @@ import android.content.Context;
 
 /**
  * Built-in skills (system prompts). Skills are stored in AppDb so the user
- * can also create their own; these six are seeded on first run and are
+ * can also create their own; these seven are seeded on first run and are
  * protected from deletion (and from editing - tapping one only shows it).
  * The creator skills each carry a short demo JSON in the exact shape the
- * app parses, so Gemini always returns a format the reader can show.
+ * app parses, so Gemini always returns a format the reader can show
+ * (Notes Maker is the exception: plain text notes, not JSON).
  */
 public final class Skills {
 
@@ -17,6 +18,7 @@ public final class Skills {
     public static final String NAME_FLASHCARD = "Flashcard Maker";
     public static final String NAME_ASKER = "Questions Asker";
     public static final String NAME_WEBAPP = "Web App Maker";
+    public static final String NAME_NOTES_MAKER = "Notes Maker";
 
     public static String defaultPrompt() {
         return "You are Golu, a friendly study buddy for a student. "
@@ -33,10 +35,18 @@ public final class Skills {
                 + "If the student asks you to remind them about something at a specific "
                 + "date and time, also write it on its own line as "
                 + "[REMINDER: YYYY-MM-DD HH:mm | short reminder text], one line per "
-                + "reminder, in addition to your normal reply. Use the 24-hour clock "
-                + "and the Asia/Kolkata date and time, and only add a reminder the "
-                + "student actually asked for - never invent one, and never use this "
-                + "marker when another skill asks for JSON-only output.";
+                + "reminder, in addition to your normal reply. "
+                + "You may set more than one reminder in a single reply - one [REMINDER:] marker per reminder, "
+                + "each on its own line, each with its own different time and its own "
+                + "custom title/text, so two reminders at different times need two "
+                + "markers. Use the 24-hour clock and the Asia/Kolkata date and time, "
+                + "and work out each date and time from the \"Today is ...\" line in "
+                + "this prompt: resolve relative times against it, e.g. \"tomorrow at "
+                + "7:30\" means tomorrow's date at 07:30, \"next Monday\" means the "
+                + "next Monday's date, \"in 2 hours\" means today at the current time "
+                + "plus 2 hours, and \"aaj shaam 6 baje\" means today at 18:00. Only "
+                + "add a reminder the student actually asked for - never invent one, "
+                + "and never use this marker when another skill asks for JSON-only output.";
     }
 
     /**
@@ -184,6 +194,25 @@ public final class Skills {
     }
 
     /**
+     * Notes Maker: plain, well-organised study notes (NOT JSON - notes
+     * are read as text in the reader, one section per card, so headings
+     * and short bullet points are the shape, not a data format).
+     */
+    public static String notesMakerPrompt() {
+        return "You are Golu's Notes Maker. Turn the topic or the attached files into clear, "
+                + "well-organised study notes the student can revise from.\n"
+                + "Rules:\n"
+                + "1. Use a short \"## Heading\" for each section, then short paragraphs and "
+                + "bullet points under it - one idea per bullet, easy to read at a glance.\n"
+                + "2. Keep the notes complete but compact: cover the important points, "
+                + "definitions and examples, and leave out filler.\n"
+                + "3. Match the user's language (Hindi, English or Hinglish).\n"
+                + "4. If files are attached, base every note STRICTLY on their content.\n"
+                + "5. No quiz questions, no JSON, no code fences - just the notes, ending "
+                + "with a short \"Key points\" section that recaps the 3-5 most important facts.";
+    }
+
+    /**
      * Inserts the built-ins if they are not already in the DB, and refreshes
      * the stored prompt of any built-in whose prompt differs from the
      * current default (built-ins cannot be edited by the user, so a stored
@@ -198,6 +227,7 @@ public final class Skills {
         seedOne(db, NAME_FLASHCARD, flashcardMakerPrompt());
         seedOne(db, NAME_ASKER, askerPrompt());
         seedOne(db, NAME_WEBAPP, webAppMakerPrompt());
+        seedOne(db, NAME_NOTES_MAKER, notesMakerPrompt());
     }
 
     private static void seedOne(AppDb db, String name, String prompt) {
@@ -216,13 +246,14 @@ public final class Skills {
         if (NAME_FLASHCARD.equals(skillName)) return AiDb.KIND_FLASHCARDS;
         if (NAME_ASKER.equals(skillName)) return AiDb.KIND_QUESTIONS;
         if (NAME_WEBAPP.equals(skillName)) return AiDb.KIND_WEBAPP;
+        if (NAME_NOTES_MAKER.equals(skillName)) return AiDb.KIND_NOTES;
         return null; // not a creator skill: no auto-save
     }
 
     /**
      * Library kind for a chat with several skills. Quiz Maker wins (its JSON
      * must be parsed), then Flashcard Maker (its JSON too), then the first
-     * other creator skill found (One Liner Maker / Questions Asker).
+     * other creator skill found (One Liner Maker / Questions Asker / Notes Maker).
      */
     public static String libraryKindForSkills(java.util.List<AppDb.Skill> skills) {
         if (skills == null) return null;
@@ -361,7 +392,10 @@ public final class Skills {
 
     /**
      * Pulls [REMINDER: ...] markers out of an AI reply: one reminder per
-     * marker, several markers per reply allowed. Times are read as
+     * marker, several markers per reply allowed. EVERY marker in the reply
+     * is returned (the while loop below walks all matches - never just the
+     * first), so one reply asking for two reminders at different times
+     * yields two reminders, each scheduled under its own id. Times are read as
      * Asia/Kolkata wall-clock time (the user is on IST). The returned text
      * has every marker removed, so it is safe to display, save to the
      * Library, or speak.
@@ -413,9 +447,23 @@ public final class Skills {
                     + "If the student asks you to remind them about something at a specific "
                     + "date and time, also write it on its own line as "
                     + "[REMINDER: YYYY-MM-DD HH:mm | short reminder text], one line per "
-                    + "reminder, in addition to your normal reply. Use the 24-hour clock "
-                    + "and the Asia/Kolkata date and time, and only add a reminder the "
-                    + "student actually asked for - never invent one.";
+                    + "reminder, in addition to your normal reply. "
+                    + "You may set more than one reminder in a single reply - one [REMINDER:] marker per reminder, "
+                    + "each on its own line, each with its own different time and its own "
+                    + "custom title/text, so two reminders at different times need two "
+                    + "markers. Use the 24-hour clock and the Asia/Kolkata date and time, "
+                    + "and work out each date and time from the \"Today is ...\" line in "
+                    + "this prompt: resolve relative times against it, e.g. \"tomorrow at "
+                    + "7:30\" means tomorrow's date at 07:30, \"next Monday\" means the "
+                    + "next Monday's date, \"in 2 hours\" means today at the current time "
+                    + "plus 2 hours, and \"aaj shaam 6 baje\" means today at 18:00. Only "
+                    + "add a reminder the student actually asked for - never invent one.";
+
+    /** The buddy's display name ("Golu" when unset, or when there is no Context). */
+    private static String buddyName(Context c) {
+        if (c == null) return "Golu";
+        return Prefs.getBuddyName(c);
+    }
 
     /**
      * The system prompt actually sent to Gemini: the skill prompt plus the
@@ -449,6 +497,33 @@ public final class Skills {
             }
             base = b.toString();
         }
+        // Buddy name + girl persona (v0.9.3). Every stored skill prompt
+        // says "Golu" - the fresh default, and any older stored text on
+        // an upgraded install - so the name is substituted HERE, at
+        // prompt-build time, never by editing the stored prompt: that is
+        // what makes a renamed buddy work on an existing install, where
+        // the v0.9.2 seed refresh may never run. The substitution covers
+        // the Tutor prompt ("You are Golu, ..."), every creator prompt
+        // ("You are Golu's Quiz Maker", ...) and the multi-skill header
+        // above. It runs BEFORE the memory block is appended below, so a
+        // fact the user stored that happens to mention Golu is left
+        // untouched. "window.Golu" is NOT renamed: it is the WebView
+        // JavaScript bridge name in webAppMakerPrompt (see WebAppActivity),
+        // code, not the buddy's name - renaming it would break the web
+        // app result trigger. The girl persona is appended fresh on every
+        // call too, so a gender change takes effect at once; it is a prompt
+        // line only, so it never pollutes a creator skill's strict
+        // output format (JSON-only / HTML-only / numbered Q&A).
+        String buddy = buddyName(c);
+        if (!"Golu".equals(buddy)) {
+            base = base.replaceAll("(?<!window\\.)Golu",
+                    java.util.regex.Matcher.quoteReplacement(buddy));
+        }
+        if (c != null && Prefs.getGender(c) == 1) {
+            base = base + "\nYou are a girl. Speak in the first person as a friendly girl: "
+                    + "in Hindi or Hinglish use feminine forms (for example \"main karti hoon\", "
+                    + "\"main gayi thi\"), and in English use a warm, friendly girl's tone.";
+        }
         if (Prefs.isMemoryEnabled(c)) {
             String mem = db.memoryBlock();
             if (!mem.isEmpty()) base = base + mem;
@@ -458,23 +533,31 @@ public final class Skills {
         // them, and Gemini can only emit [MEMORY:]/[REMINDER:] markers it
         // was told about. Appended only on the plain-Tutor path - creator
         // skills demand a strict output format (JSON-only / HTML-only /
-        // numbered Q&A), and a marker line would pollute it. The contains()
-        // check keeps fresh installs (whose stored Tutor prompt already has
-        // the same instructions) from getting them twice.
+        // numbered Q&A), and a marker line would pollute it. The check is
+        // on the multi-reminder sentence, not on "[MEMORY:" - a stored or
+        // custom prompt can already contain the [MEMORY:] instruction while
+        // still missing the reminder instruction (or the old single-reminder
+        // wording), and then Gemini would never be told it may emit more
+        // than one [REMINDER:] marker. A fresh install's defaultPrompt()
+        // already carries the new wording, so nothing is appended twice.
         boolean strictOutput = needsJsonMode(skills) || libraryKindForSkills(skills) != null;
-        if (!strictOutput && !base.contains("[MEMORY:")) {
+        if (!strictOutput && !base.contains("more than one reminder")) {
             base = base + "\n\n" + MARKER_INSTRUCTIONS;
         }
-        if (!strictOutput && base.contains("[REMINDER:")) {
-            // the AI needs today's date to work out a reminder date; only
-            // added where the [REMINDER:] instruction lives and no creator
-            // skill demands a strict output format (JSON / HTML-only)
+        if (!strictOutput) {
+            // Today's date, day and time, on EVERY non-strict call - never
+            // gated on the prompt already mentioning [REMINDER:]. The old
+            // gate (base.contains("[REMINDER:")) dropped this line whenever
+            // the skill prompt lacked the marker text, so Gemini had no
+            // "today" to resolve "tomorrow", "next Monday" or "in 2 hours"
+            // against and guessed the date - or emitted a single reminder
+            // with a wrong date. The multi-reminder instruction above tells
+            // the AI to resolve relative times against this line.
             java.text.SimpleDateFormat df =
-                    new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US);
+                    new java.text.SimpleDateFormat("EEEE, dd MMMM yyyy, HH:mm",
+                            java.util.Locale.US);
             df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
-            base = base + "\nToday's date and time (Asia/Kolkata, 24-hour clock) is "
-                    + df.format(new java.util.Date())
-                    + ". Use it to work out the date for a [REMINDER:] marker.";
+            base = base + "\nToday is " + df.format(new java.util.Date()) + " IST.";
         }
         return base;
     }

@@ -12,6 +12,7 @@ import java.util.List;
  * - flashcards: prompt = front, reveal = back
  * - one-liners: prompt = the line (nothing to reveal)
  * - questions:  prompt = question, reveal = answer, explanation = why
+ * - notes:      prompt = section heading, reveal = the lines under it
  * - quiz:       parsed by QuizUtil (it keeps the 4 options); see
  *               ReaderActivity, which renders quiz questions directly.
  *
@@ -39,8 +40,9 @@ public final class ContentUtil {
 
     /**
      * Parses a Library item into readable cards, or null when the kind has
-     * no card shape (notes render as text, quizzes use QuizUtil, web apps
-     * open in the player).
+     * no card shape (quizzes use QuizUtil, web apps open in the player).
+     * Notes have a card shape too: one card per section (heading + the
+     * lines under it), so a note reads as cards like the other kinds.
      */
     public static List<Card> cardsFor(AiDb.Item item) {
         if (item == null || item.content == null) return null;
@@ -51,6 +53,8 @@ public final class ContentUtil {
             out = parseOneLiners(item.content);
         } else if (AiDb.KIND_QUESTIONS.equals(item.kind)) {
             out = parseQuestions(item.content);
+        } else if (AiDb.KIND_NOTES.equals(item.kind)) {
+            out = parseNotes(item.content);
         } else {
             return null;
         }
@@ -263,6 +267,41 @@ public final class ContentUtil {
             return s.substring(2).trim();
         }
         return s;
+    }
+
+    // ------------------------------------------------------------------ notes
+
+    /**
+     * Notes (plain text, e.g. from Notes Maker): one card per section.
+     * Sections are blocks separated by blank lines; the first line of a
+     * block is the card's prompt (a "## Heading" loses its hashes) and
+     * the lines under it are the reveal. A single-line block is a
+     * prompt-only card. Anything that is not blank-line separated still
+     * yields one card, so a short note never comes back empty.
+     */
+    public static List<Card> parseNotes(String raw) {
+        List<Card> out = new ArrayList<>();
+        if (raw == null) return out;
+        String[] blocks = raw.split("\n\\s*\n");
+        for (String block : blocks) {
+            String b = block.trim();
+            if (b.isEmpty()) continue;
+            String[] lines = b.split("\n");
+            Card c = new Card();
+            String first = lines[0].trim();
+            while (first.startsWith("#")) first = first.substring(1).trim();
+            c.prompt = first;
+            StringBuilder rest = new StringBuilder();
+            for (int i = 1; i < lines.length; i++) {
+                String l = lines[i].trim();
+                if (l.isEmpty()) continue;
+                if (rest.length() > 0) rest.append('\n');
+                rest.append(l);
+            }
+            c.reveal = rest.toString();
+            if (!c.prompt.isEmpty() || !c.reveal.isEmpty()) out.add(c);
+        }
+        return out;
     }
 
     // ----------------------------------------------------------- markdown text

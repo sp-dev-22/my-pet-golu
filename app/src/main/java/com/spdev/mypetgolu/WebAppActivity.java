@@ -52,6 +52,11 @@ public class WebAppActivity extends Activity {
             + "correct mistakes if the result data shows any, and suggest a next step. "
             + "Reply in the same language the user uses.";
 
+    /** FEEDBACK_SYSTEM with the buddy's current name (the template says "Golu"). */
+    private String feedbackSystem() {
+        return FEEDBACK_SYSTEM.replace("Golu", Prefs.getBuddyName(this));
+    }
+
     private static final String RESULTS_CHAT_TITLE = "Web App Results";
 
     /**
@@ -293,8 +298,9 @@ public class WebAppActivity extends Activity {
         view.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
 
         TextView intro = new TextView(this);
-        intro.setText("You finished '" + item.title + "'. Share your result with Golu "
-                + "so it can give you feedback? Your result is already saved to the "
+        intro.setText("You finished '" + item.title + "'. Share your result with "
+                + Prefs.getBuddyName(this)
+                + " so it can give you feedback? Your result is already saved to the "
                 + "Library either way.");
         intro.setTextSize(14f);
         intro.setTextColor(Ui.INK);
@@ -318,9 +324,9 @@ public class WebAppActivity extends Activity {
         view.addView(remember, Ui.matchWrap());
 
         new AlertDialog.Builder(this)
-                .setTitle("Share result with Golu?")
+                .setTitle("Share result with " + Prefs.getBuddyName(this) + "?")
                 .setView(view)
-                .setPositiveButton("Share with Golu", new DialogInterface.OnClickListener() {
+                .setPositiveButton("Share with " + Prefs.getBuddyName(this), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         if (remember.isChecked()) {
@@ -346,7 +352,7 @@ public class WebAppActivity extends Activity {
     private void showSavedLocally(String pretty) {
         TextView tv = new TextView(this);
         tv.setText("Your result was saved to the Library as notes, and was NOT "
-                + "sent to Golu.\n\n" + pretty
+                + "sent to " + Prefs.getBuddyName(this) + ".\n\n" + pretty
                 + "\n\nYou can change this any time in Settings > Web apps.");
         tv.setTextSize(14f);
         tv.setTextColor(Ui.INK);
@@ -376,7 +382,7 @@ public class WebAppActivity extends Activity {
             // chat lookup/creation failed (essentially never): the result is
             // already saved as notes, so just tell the user
             Ui.toast(this, "Result saved to the Library, but no chat could be "
-                    + "opened for Golu's feedback.");
+                    + "opened for " + Prefs.getBuddyName(this) + "'s feedback.");
             return;
         }
 
@@ -385,8 +391,9 @@ public class WebAppActivity extends Activity {
             new AlertDialog.Builder(this)
                     .setTitle("Result saved")
                     .setMessage("Your result was saved to the Library as notes.\n\n"
-                            + "Add your Gemini API key in Settings to get Golu's "
-                            + "feedback on it.")
+                            + "Add your Gemini API key in Settings to get "
+                            + Prefs.getBuddyName(WebAppActivity.this)
+                            + "'s feedback on it.")
                     .setPositiveButton("Settings", new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface d, int w) {
@@ -400,8 +407,9 @@ public class WebAppActivity extends Activity {
         }
 
         // show the user what was sent, then forward it to Gemini
-        String sent = "Sent to Golu:\n\n" + pretty
-                + "\n\nGolu's feedback will appear in the chat '"
+        String sent = "Sent to " + Prefs.getBuddyName(this) + ":\n\n" + pretty
+                + "\n\n" + Prefs.getBuddyName(this)
+                + "'s feedback will appear in the chat '"
                 + targetChat.title + "'.";
         TextView tv = new TextView(this);
         tv.setText(sent);
@@ -453,14 +461,15 @@ public class WebAppActivity extends Activity {
         contents.put(GeminiClient.content("user", parts));
         String model = targetChat.model == null
                 ? Prefs.getAgentModel(this) : targetChat.model;
-        GeminiClient.generate(Prefs.getApiKey(this), model, FEEDBACK_SYSTEM, contents, false,
+        GeminiClient.generate(Prefs.getApiKey(this), model, feedbackSystem(), contents, false,
                 new GeminiClient.Callback() {
                     @Override
                     public void onOk(String reply) {
                         appDb.addMessage(targetChat.id, AppDb.ROLE_AI, reply, "text");
                         if (!destroyed) {
                             Ui.toast(WebAppActivity.this,
-                                    "Golu replied - see it in Chats");
+                                    Prefs.getBuddyName(WebAppActivity.this)
+                                            + " replied - see it in Chats");
                         }
                     }
 

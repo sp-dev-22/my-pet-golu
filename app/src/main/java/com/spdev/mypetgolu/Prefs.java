@@ -42,6 +42,7 @@ public final class Prefs {
     private static final String K_SKILLS_SEEDED_V80 = "skills_seeded_v80";
     private static final String K_WEBAPP_SEEDED_V90 = "webapp_seeded_v90";
     private static final String K_SKILLS_SEEDED_V92 = "skills_seeded_v92";
+    private static final String K_SKILLS_SEEDED_V93 = "skills_seeded_v93";
 
     private static final String K_API_KEY = "api_key";
     private static final String K_MODEL_AGENT = "model_agent";
@@ -67,6 +68,7 @@ public final class Prefs {
     private static final String K_LOOK_GLASSES = "glasses";
     private static final String K_LOOK_MIGRATED_V80 = "look_migrated_v80";
     private static final String K_WEBAPP_SHARE = "webapp_share";
+    private static final String K_BUDDY_NAME = "buddy_name";
     private static final String K_NIGHT_MODE = "night_mode";
 
     /** Night mode: light theme (the default, preserves the current look). */
@@ -337,6 +339,21 @@ public final class Prefs {
         sp(c).edit().putBoolean(K_SKILLS_SEEDED_V92, true).apply();
     }
 
+    /**
+     * v0.9.3 re-seed (adds the Notes Maker skill and refreshes the
+     * built-in prompts on existing installs). Same pattern as the
+     * v0.6.0-v0.9.2 flags: without a new flag, seed() never runs on an
+     * upgraded install because every older flag is already set, and the
+     * new skill would only appear on fresh installs.
+     */
+    public static boolean isSkillsSeededV93(Context c) {
+        return sp(c).getBoolean(K_SKILLS_SEEDED_V93, false);
+    }
+
+    public static void setSkillsSeededV93(Context c) {
+        sp(c).edit().putBoolean(K_SKILLS_SEEDED_V93, true).apply();
+    }
+
     public static boolean isConvMicOn(Context c) {
         return sp(c).getBoolean(K_CONV_MIC, true);
     }
@@ -545,6 +562,28 @@ public final class Prefs {
                 .apply();
     }
 
+    // ------------------------------------------------------------- buddy name
+
+    /**
+     * The buddy's display name, shown on Home and in chats and used in
+     * the AI prompt (Skills.effectivePrompt substitutes it at
+     * prompt-build time). Default "Golu". A blank or over-long saved
+     * value falls back to "Golu" so a bad edit never blanks the UI.
+     */
+    public static String getBuddyName(Context c) {
+        String name = sp(c).getString(K_BUDDY_NAME, "Golu");
+        if (name == null) return "Golu";
+        name = name.trim();
+        return name.isEmpty() ? "Golu" : name;
+    }
+
+    public static void setBuddyName(Context c, String name) {
+        if (name == null) name = "";
+        name = name.trim();
+        if (name.length() > 20) name = name.substring(0, 20).trim();
+        sp(c).edit().putString(K_BUDDY_NAME, name.isEmpty() ? "Golu" : name).apply();
+    }
+
     // ------------------------------------------------------------ night mode
 
     /**
@@ -623,6 +662,7 @@ public final class Prefs {
             o.put("glasses", p.getInt(K_LOOK_GLASSES, 0));
             o.put("look_migrated_v80", p.getBoolean(K_LOOK_MIGRATED_V80, false));
             o.put("webapp_share", p.getInt(K_WEBAPP_SHARE, SHARE_ASK));
+            o.put("buddy_name", p.getString(K_BUDDY_NAME, "Golu"));
             o.put("night_mode", p.getInt(K_NIGHT_MODE, NIGHT_LIGHT));
             o.put("models_migrated_v31", p.getBoolean(K_MODELS_MIGRATED, false));
             o.put("skills_seeded", p.getBoolean(K_SKILLS_SEEDED, false));
@@ -631,6 +671,7 @@ public final class Prefs {
             o.put("skills_seeded_v80", p.getBoolean(K_SKILLS_SEEDED_V80, false));
             o.put("webapp_seeded_v90", p.getBoolean(K_WEBAPP_SEEDED_V90, false));
             o.put("skills_seeded_v92", p.getBoolean(K_SKILLS_SEEDED_V92, false));
+            o.put("skills_seeded_v93", p.getBoolean(K_SKILLS_SEEDED_V93, false));
         } catch (Exception ignored) {
             // org.json only throws for invalid values; these are all plain types
         }
@@ -676,6 +717,7 @@ public final class Prefs {
             e.putBoolean(K_LOOK_MIGRATED_V80, false);
         }
         if (o.has("webapp_share")) e.putInt(K_WEBAPP_SHARE, o.optInt("webapp_share", SHARE_ASK));
+        if (o.has("buddy_name")) e.putString(K_BUDDY_NAME, o.optString("buddy_name", "Golu"));
         if (o.has("night_mode")) e.putInt(K_NIGHT_MODE, o.optInt("night_mode", NIGHT_LIGHT));
         if (o.has("models_migrated_v31")) e.putBoolean(K_MODELS_MIGRATED, o.optBoolean("models_migrated_v31", false));
         if (o.has("skills_seeded")) e.putBoolean(K_SKILLS_SEEDED, o.optBoolean("skills_seeded", false));
@@ -684,6 +726,7 @@ public final class Prefs {
         if (o.has("skills_seeded_v80")) e.putBoolean(K_SKILLS_SEEDED_V80, o.optBoolean("skills_seeded_v80", false));
         if (o.has("webapp_seeded_v90")) e.putBoolean(K_WEBAPP_SEEDED_V90, o.optBoolean("webapp_seeded_v90", false));
         if (o.has("skills_seeded_v92")) e.putBoolean(K_SKILLS_SEEDED_V92, o.optBoolean("skills_seeded_v92", false));
+        if (o.has("skills_seeded_v93")) e.putBoolean(K_SKILLS_SEEDED_V93, o.optBoolean("skills_seeded_v93", false));
         // NOTE: "api_key" is never read here, on purpose.
         e.apply();
     }

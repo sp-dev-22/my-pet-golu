@@ -148,7 +148,8 @@ public class MemoryActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView emptyView = Ui.empty(this,
-                "Golu remembers nothing yet.\nAdd a fact, or let Golu suggest facts from your chats.");
+                Prefs.getBuddyName(this) + " remembers nothing yet.\nAdd a fact, or let "
+                        + Prefs.getBuddyName(this) + " suggest facts from your chats.");
         root.addView(emptyView, Ui.matchWrap());
         listView.setEmptyView(emptyView);
 
@@ -161,7 +162,8 @@ public class MemoryActivity extends Activity {
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
                 final AppDb.Fact fact = facts.get(position);
                 Ui.confirm(MemoryActivity.this, "Forget this?",
-                        "Delete this memory? Golu will no longer use it in chats.",
+                        "Delete this memory? " + Prefs.getBuddyName(MemoryActivity.this)
+                                + " will no longer use it in chats.",
                         new Ui.ConfirmCallback() {
                             @Override
                             public void onYes() {
@@ -285,7 +287,8 @@ public class MemoryActivity extends Activity {
                 }
                 StringBuilder b = new StringBuilder();
                 for (AppDb.Msg m : all) {
-                    b.append(AppDb.ROLE_USER.equals(m.role) ? "user: " : "Golu: ");
+                    b.append(AppDb.ROLE_USER.equals(m.role) ? "user: "
+                            : Prefs.getBuddyName(MemoryActivity.this) + ": ");
                     b.append(m.text).append('\n');
                 }
                 String chatText = b.toString();
@@ -301,7 +304,9 @@ public class MemoryActivity extends Activity {
                         if (empty) {
                             suggestBtn.setEnabled(true);
                             Ui.toast(MemoryActivity.this,
-                                    "No chats yet to learn from - chat with Golu first!");
+                                    "No chats yet to learn from - chat with "
+                                            + Prefs.getBuddyName(MemoryActivity.this)
+                                            + " first!");
                             return;
                         }
                         GeminiClient.generateSimple(Prefs.getApiKey(MemoryActivity.this),

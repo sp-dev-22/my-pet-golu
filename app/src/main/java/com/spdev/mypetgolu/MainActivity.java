@@ -56,10 +56,12 @@ public class MainActivity extends Activity implements PetView.Listener {
         // SP Ai Agent web app into the Library once; the v0.9.2 flag
         // refreshes the built-in prompts - v0.9.1's [MEMORY:]/[REMINDER:]
         // instructions never reached upgraded installs because every
-        // older flag was already set, so seed() never ran there)
+        // older flag was already set, so seed() never ran there; the
+        // v0.9.3 flag adds the Notes Maker skill the same way)
         if (!Prefs.isSkillsSeeded(this) || !Prefs.isSkillsSeededV60(this)
                 || !Prefs.isSkillsSeededV70(this) || !Prefs.isSkillsSeededV80(this)
-                || !Prefs.isWebAppSeededV90(this) || !Prefs.isSkillsSeededV92(this)) {
+                || !Prefs.isWebAppSeededV90(this) || !Prefs.isSkillsSeededV92(this)
+                || !Prefs.isSkillsSeededV93(this)) {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -69,6 +71,7 @@ public class MainActivity extends Activity implements PetView.Listener {
                     Prefs.setSkillsSeededV70(MainActivity.this);
                     Prefs.setSkillsSeededV80(MainActivity.this);
                     Prefs.setSkillsSeededV92(MainActivity.this);
+                    Prefs.setSkillsSeededV93(MainActivity.this);
                     BuiltinWebApps.seed(MainActivity.this);
                 }
             }).start();
@@ -84,7 +87,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         pet.setLook(Prefs.getPalette(this), Prefs.getGender(this),
                 Prefs.getOutfit(this), Prefs.getAccessory(this), Prefs.getClothesColor(this),
                 Prefs.getHat(this), Prefs.getGlasses(this));
-        status.setText("Golu is happy");
+        status.setText(Prefs.getBuddyName(this) + " is happy");
     }
 
     @Override
@@ -103,6 +106,9 @@ public class MainActivity extends Activity implements PetView.Listener {
                     Prefs.getOutfit(this), Prefs.getAccessory(this), Prefs.getClothesColor(this),
                     Prefs.getHat(this), Prefs.getGlasses(this));
         }
+        // the buddy may have been renamed in Settings while Home sat in
+        // the back stack: refresh the name pill too
+        if (status != null) status.setText(Prefs.getBuddyName(this));
     }
 
     @Override
@@ -142,7 +148,7 @@ public class MainActivity extends Activity implements PetView.Listener {
 
         // status pill
         status = new TextView(this);
-        status.setText("Golu");
+        status.setText(Prefs.getBuddyName(this));
         status.setTextSize(14f);
         status.setTextColor(Ui.INK);
         status.setTypeface(Typeface.DEFAULT_BOLD);
@@ -586,6 +592,6 @@ public class MainActivity extends Activity implements PetView.Listener {
 
     @Override
     public void onActivityChanged(int act) {
-        status.setText("Golu is happy");
+        status.setText(Prefs.getBuddyName(this) + " is happy");
     }
 }

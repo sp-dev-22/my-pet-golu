@@ -103,7 +103,7 @@ public class ChatActivity extends Activity {
 
         // thinking status
         statusView = new TextView(this);
-        statusView.setText("Golu is thinking...");
+        statusView.setText(Prefs.getBuddyName(this) + " is thinking...");
         statusView.setTextSize(13f);
         statusView.setTypeface(Typeface.DEFAULT_BOLD);
         statusView.setTextColor(Ui.MUTED);
@@ -118,7 +118,8 @@ public class ChatActivity extends Activity {
         listView.setDividerHeight(0);
         listView.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         TextView listEmpty = Ui.empty(this,
-                "No messages yet\nAsk Golu anything to start this chat");
+                "No messages yet\nAsk " + Prefs.getBuddyName(this)
+                        + " anything to start this chat");
         listView.setEmptyView(listEmpty);
         root.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -169,7 +170,7 @@ public class ChatActivity extends Activity {
         inputRow.addView(attachBtn, Ui.wrapWrap());
 
         input = new EditText(this);
-        input.setHint("Ask Golu...");
+        input.setHint("Ask " + Prefs.getBuddyName(this) + "...");
         input.setTextSize(15f);
         input.setTextColor(Ui.INK);
         input.setBackground(Ui.pill(this, Ui.CARD, Ui.LINE, 14));
@@ -671,7 +672,8 @@ public class ChatActivity extends Activity {
             String html = WebAppUtil.extractHtml(reply);
             if (html == null) {
                 aiDb.addItem(firstLine60(reply), AiDb.KIND_NOTES, reply, chat.title);
-                Ui.toast(this, "Golu didn't return a web app this time - saved as notes. "
+                Ui.toast(this, Prefs.getBuddyName(this)
+                        + " didn't return a web app this time - saved as notes. "
                         + "Ask again for a web app.");
                 return false;
             }

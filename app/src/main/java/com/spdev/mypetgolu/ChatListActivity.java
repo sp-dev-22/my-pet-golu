@@ -116,7 +116,8 @@ public class ChatListActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView emptyView = Ui.empty(this,
-                "No chats yet.\nTap + New to start chatting with Golu!");
+                "No chats yet.\nTap + New to start chatting with "
+                        + Prefs.getBuddyName(this) + "!");
         root.addView(emptyView, Ui.matchWrap());
         listView.setEmptyView(emptyView);
 

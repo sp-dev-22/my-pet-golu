@@ -195,25 +195,43 @@ public class ReminderReceiver extends BroadcastReceiver {
      * Schedules each parsed [REMINDER:] marker and returns a short summary
      * for a confirmation toast, or null when there is nothing to schedule.
      * Chat and Talk both use this, so the confirmation reads the same.
+     * Every reminder gets its own stored id (7100+) and its own alarm
+     * (see scheduleCustom / customIntent), so several pending at once
+     * neither overwrite nor cancel each other.
      */
     public static String scheduleCustomReminders(Context c, List<Skills.Reminder> reminders) {
         if (c == null || reminders == null || reminders.isEmpty()) return null;
-        int count = 0;
-        Skills.Reminder first = null;
+        java.util.List<Skills.Reminder> scheduled = new java.util.ArrayList<>();
         for (Skills.Reminder r : reminders) {
             if (r == null) continue;
-            scheduleCustom(c, r.triggerMillis, r.text);
-            if (first == null) first = r;
-            count++;
+            scheduled.add(scheduleCustom(c, r.triggerMillis, r.text));
         }
-        if (count == 0) return null;
+        if (scheduled.isEmpty()) return null;
         String late = canScheduleExact(c) ? "" : " (may be late: exact alarms off)";
-        if (count == 1) {
+        if (scheduled.size() == 1) {
+            Skills.Reminder first = scheduled.get(0);
             return "Reminder set: " + formatReminderTime(first.triggerMillis)
                     + " - " + first.text + late;
         }
-        return count + " reminders set, first at "
-                + formatReminderTime(first.triggerMillis) + late;
+        // several at once: list each time + title so the user can check
+        // every one was understood, e.g. "2 reminders set: 07 Dec 07:30 -
+        // Revise Hindi; 07 Dec 19:00 - Maths practice"
+        StringBuilder b = new StringBuilder();
+        b.append(scheduled.size()).append(" reminders set: ");
+        for (int i = 0; i < scheduled.size(); i++) {
+            if (i > 0) b.append("; ");
+            Skills.Reminder r = scheduled.get(i);
+            b.append(formatShortTime(r.triggerMillis)).append(" - ").append(r.text);
+        }
+        b.append(late);
+        return b.toString();
+    }
+
+    /** "07 Dec 07:30" in Asia/Kolkata, for the multi-reminder toast. */
+    private static String formatShortTime(long triggerMillis) {
+        SimpleDateFormat f = new SimpleDateFormat("dd MMM HH:mm", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+        return f.format(new Date(triggerMillis));
     }
 
     /** "06 Dec 2026, 07:30" in Asia/Kolkata, for toasts. */

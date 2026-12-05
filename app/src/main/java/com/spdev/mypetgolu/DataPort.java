@@ -400,6 +400,28 @@ public final class DataPort {
     }
 
     /**
+     * Writes a one-item PDF (one section: the item's title + content) -
+     * the per-note "Download PDF" in the reader. A web app's HTML source
+     * is useless on paper, so it gets the same placeholder as the
+     * whole-library export.
+     */
+    public static void writeItemPdf(AiDb.Item item, OutputStream out) throws Exception {
+        List<String[]> sections = new ArrayList<>();
+        String head = "[" + AiDb.kindLabel(item.kind) + "] " + item.title;
+        String body;
+        if (AiDb.KIND_WEBAPP.equals(item.kind)) {
+            body = "(Web app - open it in the Library to play it.)";
+        } else if (item.content == null || item.content.isEmpty()) {
+            body = "(empty)";
+        } else {
+            body = item.content;
+        }
+        sections.add(new String[]{head, body});
+        buildPdf(out, APP_NAME + " - " + item.title,
+                "Exported " + fmtDateTime(System.currentTimeMillis()), sections);
+    }
+
+    /**
      * Writes the ZIP export of one screen. For Files the ZIP holds the
      * JSON plus the actual file bytes; for the other screens it holds
      * just the JSON (they have no attachments). Returns the item count.
@@ -774,7 +796,8 @@ public final class DataPort {
     private static boolean isBuiltinName(String name) {
         return Skills.NAME_DEFAULT.equals(name) || Skills.NAME_QUIZ_MAKER.equals(name)
                 || Skills.NAME_ONELINER.equals(name) || Skills.NAME_FLASHCARD.equals(name)
-                || Skills.NAME_ASKER.equals(name) || Skills.NAME_WEBAPP.equals(name);
+                || Skills.NAME_ASKER.equals(name) || Skills.NAME_WEBAPP.equals(name)
+                || Skills.NAME_NOTES_MAKER.equals(name);
     }
 
     private static Result importSkills(Context c, JSONObject root) {

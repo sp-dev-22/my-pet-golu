@@ -252,6 +252,27 @@ public class SettingsActivity extends Activity {
         });
         body.addView(withBottomMargin(addModelBtn));
 
+        // ----------------------------------------------------------------- buddy
+        body.addView(Ui.section(this, "Buddy"));
+        body.addView(row("Buddy name", Prefs.getBuddyName(this), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Ui.input(SettingsActivity.this, "Buddy name",
+                        "Name for your study buddy, e.g. Chintu",
+                        Prefs.getBuddyName(SettingsActivity.this), new Ui.InputCallback() {
+                            @Override
+                            public void onInput(String text) {
+                                if (text == null || text.trim().isEmpty()) return;
+                                Prefs.setBuddyName(SettingsActivity.this, text);
+                                refresh();
+                            }
+                        });
+            }
+        }));
+        body.addView(note("Your buddy's name, used on Home, in chats and when "
+                + "your buddy talks about itself. The boy/girl look is picked in "
+                + "the Buddy panel on Home."));
+
         // ------------------------------------------------------------ appearance
         body.addView(Ui.section(this, "Appearance"));
         body.addView(row("Night mode", nightModeLabel(Prefs.getNightMode(this)),
@@ -279,6 +300,19 @@ public class SettingsActivity extends Activity {
                 pickLanguage(false);
             }
         }));
+        body.addView(row("Buddy voice", buddyVoiceLabel(), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Ui.showText(SettingsActivity.this, "Buddy voice",
+                        buddyVoiceInfo());
+            }
+        }));
+        body.addView(note("A girl buddy speaks with a female voice when your "
+                + "phone has one (Hindi first, English next), otherwise with "
+                + "a slightly higher pitch. A boy buddy uses the default "
+                + "voice. The voice is picked again whenever the look "
+                + "changes, so switching Boy/Girl in the Buddy panel on "
+                + "Home takes effect the next time you open Talk."));
 
         // ------------------------------------------------------------------ talk
         body.addView(Ui.section(this, "Talk"));
@@ -299,14 +333,16 @@ public class SettingsActivity extends Activity {
 
         // -------------------------------------------------------------- web apps
         body.addView(Ui.section(this, "Web apps"));
-        body.addView(row("Share results with Golu", shareModeLabel(Prefs.getWebAppShareMode(this)),
+        body.addView(row("Share results with " + Prefs.getBuddyName(this),
+                shareModeLabel(Prefs.getWebAppShareMode(this)),
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         pickShareMode();
                     }
                 }));
-        body.addView(note("When you finish a web app or game, Golu can give you "
+        body.addView(note("When you finish a web app or game, "
+                + Prefs.getBuddyName(this) + " can give you "
                 + "feedback on your result. \"Ask each time\" shows a choice after "
                 + "every result; \"Always share\" and \"Never share\" remember it. "
                 + "Your result is always saved to the Library either way."));
@@ -421,7 +457,7 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.9.2 - your study buddy. Chats, library, files and memory "
+        body.addView(note("Golu Study Buddy 0.9.3 - your study buddy. Chats, library, files and memory "
                 + "stay on your device; only your messages and attached files go to Gemini."));
     }
 
@@ -489,7 +525,7 @@ public class SettingsActivity extends Activity {
 
     /** Web app results: ask each time, always share, or never share. */
     private void pickShareMode() {
-        Ui.singleChoice(this, "Share web app results with Golu",
+        Ui.singleChoice(this, "Share web app results with " + Prefs.getBuddyName(this),
                 new String[]{"Ask each time", "Always share", "Never share"},
                 Prefs.getWebAppShareMode(this), new Ui.ChoiceCallback() {
                     @Override
@@ -523,6 +559,26 @@ public class SettingsActivity extends Activity {
 
     private static String langLabel(String lang) {
         return "en".equals(lang) ? "English" : "Hindi";
+    }
+
+    /** "Female (auto)" for a girl buddy, "Male (auto)" for a boy. */
+    private String buddyVoiceLabel() {
+        return Prefs.getGender(this) == 1 ? "Female (auto)" : "Male (auto)";
+    }
+
+    /** What the "Buddy voice" row explains when tapped. */
+    private String buddyVoiceInfo() {
+        if (Prefs.getGender(this) == 1) {
+            return "Your buddy is a girl, so Talk uses a female voice when "
+                    + "your phone has one (a Hindi female voice first, an "
+                    + "English one next). If the phone has no female voice, "
+                    + "she speaks with the normal voice at a slightly higher "
+                    + "pitch instead. Change the look in the Buddy panel on "
+                    + "Home to switch back to a boy's voice.";
+        }
+        return "Your buddy is a boy, so Talk uses the phone's default voice. "
+                + "Switch to a girl in the Buddy panel on Home and Talk will "
+                + "use a female voice when your phone has one.";
     }
 
     private static String onOff(boolean on) {

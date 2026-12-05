@@ -216,7 +216,8 @@ public class SkillsActivity extends Activity {
                     return;
                 }
                 Ui.longInput(SkillsActivity.this, "Skill prompt",
-                        "Write what Golu should do with this skill...",
+                        "Write what " + Prefs.getBuddyName(SkillsActivity.this)
+                                + " should do with this skill...",
                         "", new Ui.InputCallback() {
                             @Override
                             public void onInput(String prompt) {
