@@ -61,7 +61,7 @@ public final class Backup {
     /** Format version this build reads and writes. */
     public static final int FORMAT_VERSION = 1;
     /** App version that wrote the backup (informational). */
-    public static final String APP_VERSION = "0.9.0";
+    public static final String APP_VERSION = "0.9.1";
 
     /** Largest data.json accepted on restore (50 MB of text is plenty). */
     private static final long MAX_DATA_JSON_BYTES = 50L * 1024L * 1024L;
@@ -447,7 +447,7 @@ public final class Backup {
         }
 
         // ---- the point of no return: wipe everything ----
-        ReminderReceiver.cancel(c);
+        ReminderReceiver.cancelAll(c);
         c.deleteDatabase("golu_user.db");
         c.deleteDatabase("golu_ai.db");
         c.deleteDatabase("golu_app.db");
@@ -645,8 +645,10 @@ public final class Backup {
             } catch (Exception ignored) {
             }
         }
-        // re-schedule the study reminder if the restored settings want it
+        // re-schedule the study reminder if the restored settings want it,
+        // and any custom reminders the backup held
         if (Prefs.isReminderOn(c)) ReminderReceiver.schedule(c);
+        ReminderReceiver.scheduleAllCustom(c);
         s.ok = true;
         s.skipped = skipped;
         s.exportedAt = v.exportedAt;

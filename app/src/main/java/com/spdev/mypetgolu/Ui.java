@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
@@ -21,22 +22,154 @@ import android.widget.Toast;
  */
 public final class Ui {
 
-    // palette (matches the original warm Golu theme)
-    public static final int BG = 0xFFFFF3D9;
-    public static final int PANEL = 0xFFFFFBF2;
-    public static final int CARD = 0xFFFFFFFF;
-    public static final int INK = 0xFF4E342E;
-    public static final int MUTED = 0xFF8A7360;
-    public static final int ACCENT = 0xFFEF6C00;
-    public static final int ACCENT_DARK = 0xFFE65100;
-    public static final int GREEN = 0xFF2E7D32;
-    public static final int BLUE = 0xFF1565C0;
-    public static final int RED = 0xFFC62828;
-    public static final int LINE = 0xFFE0C08A;
-    public static final int BUBBLE_USER = 0xFFFFE0B2;
-    public static final int BUBBLE_AI = 0xFFFFFFFF;
-    public static final int BUBBLE_SELECTED = 0xFFBBDEFB;
-    public static final int CHIP_BG = 0xFFFFF3E0;
+    // ------------------------------------------------------------ palette
+    //
+    // The whole app builds its UI in code, so every screen reads its
+    // colours from the public fields below. They are deliberately NOT
+    // static finals: a static final freezes at class-load time, so a
+    // night-mode toggle would never take effect. Instead every
+    // Activity calls Ui.applyTheme(this) as the first line of
+    // onCreate (before super.onCreate, so the dark platform theme
+    // applies too), which re-assigns these fields from the Light or
+    // Dark palette below.
+    //
+    // Restart behaviour: the palette is fixed for the lifetime of one
+    // activity instance. Toggling night mode in Settings recreates
+    // Settings at once; every other screen picks the new palette up
+    // the next time it is started (MainActivity also recreates itself
+    // from onResume if it comes back with a stale palette). The only
+    // per-draw read is PetView's scene background, which asks
+    // Ui.isNight() directly.
+
+    // Light palette: the original warm Golu theme (unchanged values,
+    // so Light mode looks exactly as before this change).
+    private static final int LIGHT_BG = 0xFFFFF3D9;
+    private static final int LIGHT_PANEL = 0xFFFFFBF2;
+    private static final int LIGHT_CARD = 0xFFFFFFFF;
+    private static final int LIGHT_INK = 0xFF4E342E;
+    private static final int LIGHT_MUTED = 0xFF8A7360;
+    private static final int LIGHT_ACCENT = 0xFFEF6C00;
+    private static final int LIGHT_ACCENT_DARK = 0xFFE65100;
+    private static final int LIGHT_GREEN = 0xFF2E7D32;
+    private static final int LIGHT_BLUE = 0xFF1565C0;
+    private static final int LIGHT_RED = 0xFFC62828;
+    private static final int LIGHT_LINE = 0xFFE0C08A;
+    private static final int LIGHT_BUBBLE_USER = 0xFFFFE0B2;
+    private static final int LIGHT_BUBBLE_AI = 0xFFFFFFFF;
+    private static final int LIGHT_BUBBLE_SELECTED = 0xFFBBDEFB;
+    private static final int LIGHT_CHIP_BG = 0xFFFFF3E0;
+    private static final int LIGHT_CHIP_INK = 0xFF6B4A22;
+    private static final int LIGHT_SECTION = 0xFFB26A00;
+    private static final int LIGHT_ON_ACCENT = 0xFFFFFFFF;
+
+    // Dark palette: warm dark browns (no pure black), keeping the
+    // cream/orange identity. Text on dark surfaces is warm off-white;
+    // the filled orange/green/blue/red controls are brightened so the
+    // dark ON_ACCENT text on them stays readable.
+    private static final int DARK_BG = 0xFF241A12;
+    private static final int DARK_PANEL = 0xFF2E2118;
+    private static final int DARK_CARD = 0xFF3A2A1B;
+    private static final int DARK_INK = 0xFFFFEFD6;
+    private static final int DARK_MUTED = 0xFFC9A98B;
+    private static final int DARK_ACCENT = 0xFFFF9E40;
+    private static final int DARK_ACCENT_DARK = 0xFFFFB74D;
+    private static final int DARK_GREEN = 0xFF81C784;
+    private static final int DARK_BLUE = 0xFF64B5F6;
+    private static final int DARK_RED = 0xFFE57373;
+    private static final int DARK_LINE = 0xFF6B5138;
+    private static final int DARK_BUBBLE_USER = 0xFF6D4C41;
+    private static final int DARK_BUBBLE_AI = 0xFF3A2A1B;
+    private static final int DARK_BUBBLE_SELECTED = 0xFF274B63;
+    private static final int DARK_CHIP_BG = 0xFF43301F;
+    private static final int DARK_CHIP_INK = 0xFFFFD9A0;
+    private static final int DARK_SECTION = 0xFFFFB74D;
+    private static final int DARK_ON_ACCENT = 0xFF2A1602;
+
+    // Current palette (assigned by applyTheme; see the note above).
+    public static int BG = LIGHT_BG;
+    public static int PANEL = LIGHT_PANEL;
+    public static int CARD = LIGHT_CARD;
+    public static int INK = LIGHT_INK;
+    public static int MUTED = LIGHT_MUTED;
+    public static int ACCENT = LIGHT_ACCENT;
+    public static int ACCENT_DARK = LIGHT_ACCENT_DARK;
+    public static int GREEN = LIGHT_GREEN;
+    public static int BLUE = LIGHT_BLUE;
+    public static int RED = LIGHT_RED;
+    public static int LINE = LIGHT_LINE;
+    public static int BUBBLE_USER = LIGHT_BUBBLE_USER;
+    public static int BUBBLE_AI = LIGHT_BUBBLE_AI;
+    public static int BUBBLE_SELECTED = LIGHT_BUBBLE_SELECTED;
+    public static int CHIP_BG = LIGHT_CHIP_BG;
+    /** Text on an unselected chip / nav button (brown on light, pale amber on dark). */
+    public static int CHIP_INK = LIGHT_CHIP_INK;
+    /** Section-heading amber (darker on light, lighter on dark). */
+    public static int SECTION = LIGHT_SECTION;
+    /** Text on a filled ACCENT/GREEN/BLUE/RED control (white on light, dark brown on dark). */
+    public static int ON_ACCENT = LIGHT_ON_ACCENT;
+
+    /** True when the palette currently in the fields above is the dark one. */
+    private static boolean paletteNight = false;
+
+    /** True when the dark palette is the one currently assigned. */
+    public static boolean isPaletteNight() {
+        return paletteNight;
+    }
+
+    /**
+     * Is night mode in effect for this context? Resolves the
+     * Light/Dark/System preference; System follows the phone's own
+     * dark mode (Configuration.UI_MODE_NIGHT_YES, API 8+). Safe to
+     * call from anywhere, including a View's draw path.
+     */
+    public static boolean isNight(Context c) {
+        int mode = Prefs.getNightMode(c);
+        if (mode == Prefs.NIGHT_DARK) return true;
+        if (mode == Prefs.NIGHT_SYSTEM) {
+            int night = c.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            return night == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return false;
+    }
+
+    /**
+     * Applies the night-mode palette and platform theme. Call this as
+     * the FIRST line of every Activity's onCreate, before
+     * super.onCreate: setTheme only takes effect before the activity's
+     * window is created, and the palette fields must be assigned
+     * before any view reads them. In dark mode the activity gets the
+     * AppTheme.Dark platform theme (dark window background, status and
+     * navigation bars, and dark AlertDialogs); in light mode the
+     * manifest's AppTheme stays as-is.
+     */
+    public static void applyTheme(Activity a) {
+        boolean night = isNight(a);
+        if (night) a.setTheme(R.style.AppTheme_Dark);
+        applyPalette(night);
+    }
+
+    private static void applyPalette(boolean night) {
+        BG = night ? DARK_BG : LIGHT_BG;
+        PANEL = night ? DARK_PANEL : LIGHT_PANEL;
+        CARD = night ? DARK_CARD : LIGHT_CARD;
+        INK = night ? DARK_INK : LIGHT_INK;
+        MUTED = night ? DARK_MUTED : LIGHT_MUTED;
+        ACCENT = night ? DARK_ACCENT : LIGHT_ACCENT;
+        ACCENT_DARK = night ? DARK_ACCENT_DARK : LIGHT_ACCENT_DARK;
+        GREEN = night ? DARK_GREEN : LIGHT_GREEN;
+        BLUE = night ? DARK_BLUE : LIGHT_BLUE;
+        RED = night ? DARK_RED : LIGHT_RED;
+        LINE = night ? DARK_LINE : LIGHT_LINE;
+        BUBBLE_USER = night ? DARK_BUBBLE_USER : LIGHT_BUBBLE_USER;
+        BUBBLE_AI = night ? DARK_BUBBLE_AI : LIGHT_BUBBLE_AI;
+        BUBBLE_SELECTED = night ? DARK_BUBBLE_SELECTED : LIGHT_BUBBLE_SELECTED;
+        CHIP_BG = night ? DARK_CHIP_BG : LIGHT_CHIP_BG;
+        CHIP_INK = night ? DARK_CHIP_INK : LIGHT_CHIP_INK;
+        SECTION = night ? DARK_SECTION : LIGHT_SECTION;
+        ON_ACCENT = night ? DARK_ON_ACCENT : LIGHT_ON_ACCENT;
+        paletteNight = night;
+    }
 
     public static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
@@ -104,7 +237,7 @@ public final class Ui {
         b.setText(label);
         b.setTextSize(14f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(0xFFFFFFFF);
+        b.setTextColor(ON_ACCENT);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(c, 14), dp(c, 11), dp(c, 14), dp(c, 11));
         b.setBackground(pill(c, bgColor, 0, 14));
@@ -117,7 +250,7 @@ public final class Ui {
         tv.setText(label);
         tv.setTextSize(12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(selected ? 0xFFFFFFFF : 0xFF6B4A22);
+        tv.setTextColor(selected ? ON_ACCENT : CHIP_INK);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
         tv.setBackground(pill(c, selected ? ACCENT : CHIP_BG,
@@ -131,7 +264,7 @@ public final class Ui {
         tv.setText(s);
         tv.setTextSize(14f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(0xFFB26A00);
+        tv.setTextColor(SECTION);
         tv.setPadding(dp(c, 4), dp(c, 12), dp(c, 4), dp(c, 4));
         return tv;
     }

@@ -38,6 +38,8 @@ public class ChatListActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         db = new AppDb(this);
         // seed the built-in skills once, off the UI thread (the v0.6.0/v0.7.0/
@@ -68,7 +70,7 @@ public class ChatListActivity extends Activity {
         newBtn.setText("+ New");
         newBtn.setTextSize(13f);
         newBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        newBtn.setTextColor(0xFFFFFFFF);
+        newBtn.setTextColor(Ui.ON_ACCENT);
         newBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
         newBtn.setBackground(Ui.pill(this, Ui.ACCENT, 0, 12));
         newBtn.setOnClickListener(new View.OnClickListener() {

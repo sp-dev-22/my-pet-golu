@@ -34,6 +34,8 @@ public class ReaderActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         db = new AiDb(this);
         itemId = getIntent().getLongExtra("library_item_id", -1);

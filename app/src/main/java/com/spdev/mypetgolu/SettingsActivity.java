@@ -7,7 +7,9 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -38,6 +40,8 @@ public class SettingsActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
 
         LinearLayout root = Ui.column(this);
@@ -248,6 +252,19 @@ public class SettingsActivity extends Activity {
         });
         body.addView(withBottomMargin(addModelBtn));
 
+        // ------------------------------------------------------------ appearance
+        body.addView(Ui.section(this, "Appearance"));
+        body.addView(row("Night mode", nightModeLabel(Prefs.getNightMode(this)),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickNightMode();
+                    }
+                }));
+        body.addView(note("Dark uses warm dark colours. System follows your phone's "
+                + "dark mode. This screen changes at once; other screens change "
+                + "the next time you open them."));
+
         // ----------------------------------------------------------------- voice
         body.addView(Ui.section(this, "Voice"));
         body.addView(row("TTS language", langLabel(Prefs.getTtsLang(this)), new View.OnClickListener() {
@@ -279,13 +296,6 @@ public class SettingsActivity extends Activity {
                 refresh();
             }
         }));
-        body.addView(row("Speech input (STT)", onOff(Prefs.isConvSttOn(this)), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Prefs.setConvSttOn(SettingsActivity.this, !Prefs.isConvSttOn(SettingsActivity.this));
-                refresh();
-            }
-        }));
 
         // -------------------------------------------------------------- web apps
         body.addView(Ui.section(this, "Web apps"));
@@ -310,6 +320,11 @@ public class SettingsActivity extends Activity {
                 Prefs.setReminderOn(SettingsActivity.this, on);
                 if (on) {
                     ReminderReceiver.schedule(SettingsActivity.this);
+                    if (!ReminderReceiver.canScheduleExact(SettingsActivity.this)) {
+                        Ui.toast(SettingsActivity.this,
+                                "Exact alarms are not allowed for Golu - the reminder "
+                                + "may arrive late. Allow it in system settings.");
+                    }
                 } else {
                     ReminderReceiver.cancel(SettingsActivity.this);
                 }
@@ -336,6 +351,25 @@ public class SettingsActivity extends Activity {
                         Prefs.getReminderMinute(SettingsActivity.this), true).show();
             }
         }));
+        // exact alarms switched off in system settings: the daily reminder
+        // still fires, but only as an inexact alarm, so it may arrive late
+        if (Prefs.isReminderOn(this) && !ReminderReceiver.canScheduleExact(this)) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                body.addView(row("Allow exact alarms", "Open settings",
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                Intent i = new Intent(
+                                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                                i.setData(Uri.fromParts("package", getPackageName(), null));
+                                startActivity(i);
+                            }
+                        }));
+            }
+            body.addView(note("Exact alarms are not allowed for Golu, so the daily "
+                    + "reminder may arrive late. Turn on \"Alarms & reminders\" for "
+                    + "Golu in the phone's Settings to get it on time."));
+        }
 
         // -------------------------------------------------------- backup & restore
         body.addView(Ui.section(this, "Backup & Restore"));
@@ -371,7 +405,7 @@ public class SettingsActivity extends Activity {
                         new Ui.ConfirmCallback() {
                             @Override
                             public void onYes() {
-                                ReminderReceiver.cancel(SettingsActivity.this);
+                                ReminderReceiver.cancelAll(SettingsActivity.this);
                                 deleteDatabase("golu_user.db");
                                 deleteDatabase("golu_ai.db");
                                 deleteDatabase("golu_app.db");
@@ -387,7 +421,7 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.9.0 - your study buddy. Chats, library, files and memory "
+        body.addView(note("Golu Study Buddy 0.9.1 - your study buddy. Chats, library, files and memory "
                 + "stay on your device; only your messages and attached files go to Gemini."));
     }
 
@@ -426,6 +460,31 @@ public class SettingsActivity extends Activity {
                 refresh();
             }
         });
+    }
+
+    /** Night mode: Light, Dark, or follow the phone (System). */
+    private void pickNightMode() {
+        Ui.singleChoice(this, "Night mode",
+                new String[]{"Light", "Dark", "System"},
+                Prefs.getNightMode(this), new Ui.ChoiceCallback() {
+                    @Override
+                    public void onChoice(int index) {
+                        if (index == Prefs.getNightMode(SettingsActivity.this)) return;
+                        Prefs.setNightMode(SettingsActivity.this, index);
+                        Ui.toast(SettingsActivity.this,
+                                "Night mode: " + nightModeLabel(index));
+                        // Recreate so this screen rebuilds in the new
+                        // palette at once; other screens pick it up when
+                        // they are next started (see Ui.applyTheme).
+                        recreate();
+                    }
+                });
+    }
+
+    private static String nightModeLabel(int mode) {
+        if (mode == Prefs.NIGHT_DARK) return "Dark";
+        if (mode == Prefs.NIGHT_SYSTEM) return "System";
+        return "Light";
     }
 
     /** Web app results: ask each time, always share, or never share. */

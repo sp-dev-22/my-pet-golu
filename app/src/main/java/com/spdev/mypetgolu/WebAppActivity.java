@@ -103,6 +103,8 @@ public class WebAppActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         aiDb = new AiDb(this);
         appDb = new AppDb(this);

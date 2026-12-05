@@ -23,7 +23,20 @@ public final class Skills {
                 + "Explain simply and clearly. The student writes in Hindi, English or Hinglish - "
                 + "reply in the same language they used. Use short paragraphs, simple words and "
                 + "a small example when it helps. If the student is stuck, encourage them and "
-                + "break the topic into tiny steps. Never make up facts; if you are unsure, say so.";
+                + "break the topic into tiny steps. Never make up facts; if you are unsure, say so. "
+                + "If the student shares a durable fact about themselves (their name, exam, "
+                + "subjects, goals, likes or dislikes, or a preference), also write it on its "
+                + "own line as [MEMORY: short fact] in the same language they used, one line "
+                + "per fact, in addition to your normal reply. Only facts worth remembering - "
+                + "never anything from a quiz, a file, or a one-off question, and never use "
+                + "this marker when another skill asks for JSON-only output. "
+                + "If the student asks you to remind them about something at a specific "
+                + "date and time, also write it on its own line as "
+                + "[REMINDER: YYYY-MM-DD HH:mm | short reminder text], one line per "
+                + "reminder, in addition to your normal reply. Use the 24-hour clock "
+                + "and the Asia/Kolkata date and time, and only add a reminder the "
+                + "student actually asked for - never invent one, and never use this "
+                + "marker when another skill asks for JSON-only output.";
     }
 
     /**
@@ -236,6 +249,150 @@ public final class Skills {
         return false;
     }
 
+    // ------------------------------------------------------- memory markers
+    // The AI writes durable facts it should remember as [MEMORY: fact]
+    // markers (see defaultPrompt). Both Chat and Talk strip them with the
+    // one helper below, so the two never drift apart.
+
+    /**
+     * One complete [MEMORY: fact] marker on a single line. The fact may
+     * not contain ']' or a newline, so a marker split across lines never
+     * matches - only complete single-line markers are picked up.
+     */
+    private static final java.util.regex.Pattern MEMORY_PATTERN =
+            java.util.regex.Pattern.compile("\\[MEMORY:[ \\t]*([^\\]\\r\\n]*)\\]");
+
+    /** What extractMemories found: the reply with markers removed, plus the facts. */
+    public static final class MemoryParse {
+        public final String cleaned;
+        public final java.util.List<String> facts;
+
+        public MemoryParse(String cleaned, java.util.List<String> facts) {
+            this.cleaned = cleaned;
+            this.facts = facts;
+        }
+    }
+
+    /**
+     * Pulls [MEMORY: fact] markers out of an AI reply: one fact per
+     * marker, several markers per reply allowed; a marker with nothing
+     * in it is skipped. The returned text has every marker removed, so
+     * it is safe to display, save to the Library, or speak.
+     */
+    public static MemoryParse extractMemories(String reply) {
+        java.util.List<String> facts = new java.util.ArrayList<>();
+        if (reply == null) return new MemoryParse("", facts);
+        java.util.regex.Matcher m = MEMORY_PATTERN.matcher(reply);
+        while (m.find()) {
+            String fact = m.group(1).trim();
+            if (!fact.isEmpty()) facts.add(fact);
+        }
+        String cleaned = MEMORY_PATTERN.matcher(reply).replaceAll("");
+        // a marker that sat on its own line leaves a blank line behind
+        cleaned = cleaned.replaceAll("\n{3,}", "\n\n").trim();
+        return new MemoryParse(cleaned, facts);
+    }
+
+    /**
+     * Saves extracted facts to memory, skipping exact duplicates (see
+     * AppDb.hasMemory). Returns how many NEW facts were saved, or 0 when
+     * memory is OFF - the markers are still stripped by extractMemories,
+     * just never stored. Callers toast when the count is above 0 so the
+     * user sees what was remembered.
+     */
+    public static int saveMemories(Context c, AppDb db, java.util.List<String> facts) {
+        if (c == null || db == null || facts == null || facts.isEmpty()) return 0;
+        if (!Prefs.isMemoryEnabled(c)) return 0;
+        int saved = 0;
+        for (String f : facts) {
+            if (f == null) continue;
+            String fact = f.trim();
+            if (fact.isEmpty() || db.hasMemory(fact)) continue;
+            db.addMemory(fact);
+            saved++;
+        }
+        return saved;
+    }
+
+    // ----------------------------------------------------- reminder markers
+    // The AI writes reminders it should set as [REMINDER: YYYY-MM-DD HH:mm
+    // | text] markers (see defaultPrompt). Both Chat and Talk strip them
+    // with the one helper below, so the two never drift apart - same
+    // pattern as the [MEMORY:] markers above.
+
+    /** One reminder: when it fires (epoch millis, Asia/Kolkata wall time) and what to say. */
+    public static final class Reminder {
+        /** Id assigned when the reminder is stored (Prefs); 0 = not stored yet. */
+        public final int id;
+        public final long triggerMillis;
+        public final String text;
+
+        public Reminder(long triggerMillis, String text) {
+            this(0, triggerMillis, text);
+        }
+
+        public Reminder(int id, long triggerMillis, String text) {
+            this.id = id;
+            this.triggerMillis = triggerMillis;
+            this.text = text;
+        }
+    }
+
+    /**
+     * One complete [REMINDER: YYYY-MM-DD HH:mm | text] marker on a single
+     * line. The date and time are strict (lenient parsing off) and the
+     * text may not contain ']' or a newline, so a marker split across
+     * lines never matches - only complete single-line markers are picked
+     * up. Markers with an empty text or a time in the past are skipped.
+     */
+    private static final java.util.regex.Pattern REMINDER_PATTERN =
+            java.util.regex.Pattern.compile("\\[REMINDER:[ \\t]*(\\d{4}-\\d{2}-\\d{2})[ \\t]+(\\d{2}:\\d{2})[ \\t]*\\|[ \\t]*([^\\]\\r\\n]*)\\]");
+
+    /** What extractReminders found: the reply with markers removed, plus the reminders. */
+    public static final class ReminderParse {
+        public final String cleaned;
+        public final java.util.List<Reminder> reminders;
+
+        public ReminderParse(String cleaned, java.util.List<Reminder> reminders) {
+            this.cleaned = cleaned;
+            this.reminders = reminders;
+        }
+    }
+
+    /**
+     * Pulls [REMINDER: ...] markers out of an AI reply: one reminder per
+     * marker, several markers per reply allowed. Times are read as
+     * Asia/Kolkata wall-clock time (the user is on IST). The returned text
+     * has every marker removed, so it is safe to display, save to the
+     * Library, or speak.
+     */
+    public static ReminderParse extractReminders(String reply) {
+        java.util.List<Reminder> out = new java.util.ArrayList<>();
+        if (reply == null) return new ReminderParse("", out);
+        java.text.SimpleDateFormat df =
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US);
+        df.setLenient(false);
+        df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
+        java.util.regex.Matcher m = REMINDER_PATTERN.matcher(reply);
+        long now = System.currentTimeMillis();
+        while (m.find()) {
+            String text = m.group(3).trim();
+            if (text.isEmpty()) continue;
+            long trigger;
+            try {
+                trigger = df.parse(m.group(1) + " " + m.group(2)).getTime();
+            } catch (Exception ignored) {
+                continue; // not a real date/time (e.g. month 13)
+            }
+            if (trigger <= now) continue; // in the past: nothing to remind
+            out.add(new Reminder(trigger, text));
+        }
+        String cleaned = REMINDER_PATTERN.matcher(reply).replaceAll("");
+        // a marker that sat on its own line leaves a blank line behind
+        cleaned = cleaned.replaceAll("\n{3,}", "\n\n").trim();
+        return new ReminderParse(cleaned, out);
+    }
+
     /**
      * The system prompt actually sent to Gemini: the skill prompt plus the
      * AI memory facts (when memory is enabled).
@@ -271,6 +428,18 @@ public final class Skills {
         if (Prefs.isMemoryEnabled(c)) {
             String mem = db.memoryBlock();
             if (!mem.isEmpty()) base = base + mem;
+        }
+        if (!needsJsonMode(skills) && libraryKindForSkills(skills) == null
+                && base.contains("[REMINDER:")) {
+            // the AI needs today's date to work out a reminder date; only
+            // added where the [REMINDER:] instruction lives and no creator
+            // skill demands a strict output format (JSON / HTML-only)
+            java.text.SimpleDateFormat df =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US);
+            df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
+            base = base + "\nToday's date and time (Asia/Kolkata, 24-hour clock) is "
+                    + df.format(new java.util.Date())
+                    + ". Use it to work out the date for a [REMINDER:] marker.";
         }
         return base;
     }

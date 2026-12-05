@@ -3,6 +3,7 @@ package com.spdev.mypetgolu;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -55,6 +56,7 @@ public final class Prefs {
     private static final String K_REMINDER_ON = "reminder_on";
     private static final String K_REMINDER_HOUR = "reminder_hour";
     private static final String K_REMINDER_MIN = "reminder_min";
+    private static final String K_CUSTOM_REMINDERS = "custom_reminders";
     private static final String K_LOOK_PALETTE = "palette";
     private static final String K_LOOK_GENDER = "gender";
     private static final String K_LOOK_OUTFIT = "outfit";
@@ -64,6 +66,14 @@ public final class Prefs {
     private static final String K_LOOK_GLASSES = "glasses";
     private static final String K_LOOK_MIGRATED_V80 = "look_migrated_v80";
     private static final String K_WEBAPP_SHARE = "webapp_share";
+    private static final String K_NIGHT_MODE = "night_mode";
+
+    /** Night mode: light theme (the default, preserves the current look). */
+    public static final int NIGHT_LIGHT = 0;
+    /** Night mode: warm dark theme. */
+    public static final int NIGHT_DARK = 1;
+    /** Night mode: follow the phone's own dark mode setting. */
+    public static final int NIGHT_SYSTEM = 2;
 
     /** Web app results: ask the user each time (the default, for everyone). */
     public static final int SHARE_ASK = 0;
@@ -357,6 +367,78 @@ public final class Prefs {
         sp(c).edit().putInt(K_REMINDER_HOUR, hour).putInt(K_REMINDER_MIN, minute).apply();
     }
 
+    // ------------------------------------------------------- custom reminders
+
+    /**
+     * Custom reminders set by the AI ([REMINDER:] markers), stored as one
+     * JSON array string: [{"id":7100,"t":<epoch millis>,"text":"..."}].
+     * Kept in Prefs (not a DB table) so Backup exports it with the rest
+     * of the settings. Ids start at 7100 so they never clash with the
+     * global reminder's request code 7001, and each stored reminder gets
+     * its own AlarmManager alarm under its id.
+     */
+    public static java.util.List<Skills.Reminder> getCustomReminders(Context c) {
+        java.util.List<Skills.Reminder> out = new java.util.ArrayList<>();
+        String raw = sp(c).getString(K_CUSTOM_REMINDERS, "");
+        if (raw == null || raw.isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                int id = o.optInt("id", 0);
+                long t = o.optLong("t", 0);
+                String text = o.optString("text", "").trim();
+                if (id <= 0 || t <= 0 || text.isEmpty()) continue;
+                out.add(new Skills.Reminder(id, t, text));
+            }
+        } catch (Exception ignored) {
+            // a hand-edited or damaged value: treat as no reminders
+        }
+        return out;
+    }
+
+    /** Stores one reminder, giving it the next free id (7100 and up). */
+    public static Skills.Reminder addCustomReminder(Context c, long triggerMillis, String text) {
+        java.util.List<Skills.Reminder> all = getCustomReminders(c);
+        int id = 7100;
+        for (Skills.Reminder r : all) {
+            if (r.id >= id) id = r.id + 1;
+        }
+        Skills.Reminder r = new Skills.Reminder(id, triggerMillis, text);
+        all.add(r);
+        saveCustomReminders(c, all);
+        return r;
+    }
+
+    /** Removes the stored reminder with this id (after it fired). No-op when missing. */
+    public static void removeCustomReminder(Context c, int id) {
+        java.util.List<Skills.Reminder> all = getCustomReminders(c);
+        boolean changed = false;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).id == id) {
+                all.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) saveCustomReminders(c, all);
+    }
+
+    private static void saveCustomReminders(Context c, java.util.List<Skills.Reminder> all) {
+        JSONArray arr = new JSONArray();
+        for (Skills.Reminder r : all) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", r.id);
+                o.put("t", r.triggerMillis);
+                o.put("text", r.text);
+                arr.put(o);
+            } catch (Exception ignored) {
+            }
+        }
+        sp(c).edit().putString(K_CUSTOM_REMINDERS, arr.toString()).apply();
+    }
+
     // ------------------------------------------------------------- Golu look
 
     public static int getPalette(Context c) {
@@ -447,6 +529,25 @@ public final class Prefs {
                 .apply();
     }
 
+    // ------------------------------------------------------------ night mode
+
+    /**
+     * Night mode: NIGHT_LIGHT (the default - the app looks exactly as
+     * before), NIGHT_DARK, or NIGHT_SYSTEM (follow the phone's dark
+     * mode). Read by Ui.isNight() / Ui.applyTheme(). Out-of-range
+     * values (e.g. from a hand-edited backup) fall back to Light.
+     */
+    public static int getNightMode(Context c) {
+        int mode = sp(c).getInt(K_NIGHT_MODE, NIGHT_LIGHT);
+        if (mode < NIGHT_LIGHT || mode > NIGHT_SYSTEM) mode = NIGHT_LIGHT;
+        return mode;
+    }
+
+    public static void setNightMode(Context c, int mode) {
+        if (mode < NIGHT_LIGHT || mode > NIGHT_SYSTEM) mode = NIGHT_LIGHT;
+        sp(c).edit().putInt(K_NIGHT_MODE, mode).apply();
+    }
+
     // ------------------------------------------------------- web app sharing
 
     /**
@@ -496,6 +597,7 @@ public final class Prefs {
             o.put("reminder_on", p.getBoolean(K_REMINDER_ON, false));
             o.put("reminder_hour", p.getInt(K_REMINDER_HOUR, 19));
             o.put("reminder_min", p.getInt(K_REMINDER_MIN, 0));
+            o.put("custom_reminders", p.getString(K_CUSTOM_REMINDERS, ""));
             o.put("palette", p.getInt(K_LOOK_PALETTE, 0));
             o.put("gender", p.getInt(K_LOOK_GENDER, 0));
             o.put("outfit", p.getInt(K_LOOK_OUTFIT, 0));
@@ -505,6 +607,7 @@ public final class Prefs {
             o.put("glasses", p.getInt(K_LOOK_GLASSES, 0));
             o.put("look_migrated_v80", p.getBoolean(K_LOOK_MIGRATED_V80, false));
             o.put("webapp_share", p.getInt(K_WEBAPP_SHARE, SHARE_ASK));
+            o.put("night_mode", p.getInt(K_NIGHT_MODE, NIGHT_LIGHT));
             o.put("models_migrated_v31", p.getBoolean(K_MODELS_MIGRATED, false));
             o.put("skills_seeded", p.getBoolean(K_SKILLS_SEEDED, false));
             o.put("skills_seeded_v60", p.getBoolean(K_SKILLS_SEEDED_V60, false));
@@ -538,6 +641,9 @@ public final class Prefs {
         if (o.has("reminder_on")) e.putBoolean(K_REMINDER_ON, o.optBoolean("reminder_on", false));
         if (o.has("reminder_hour")) e.putInt(K_REMINDER_HOUR, o.optInt("reminder_hour", 19));
         if (o.has("reminder_min")) e.putInt(K_REMINDER_MIN, o.optInt("reminder_min", 0));
+        if (o.has("custom_reminders")) {
+            e.putString(K_CUSTOM_REMINDERS, o.optString("custom_reminders", ""));
+        }
         if (o.has("palette")) e.putInt(K_LOOK_PALETTE, o.optInt("palette", 0));
         if (o.has("gender")) e.putInt(K_LOOK_GENDER, o.optInt("gender", 0));
         if (o.has("outfit")) e.putInt(K_LOOK_OUTFIT, o.optInt("outfit", 0));
@@ -553,6 +659,7 @@ public final class Prefs {
             e.putBoolean(K_LOOK_MIGRATED_V80, false);
         }
         if (o.has("webapp_share")) e.putInt(K_WEBAPP_SHARE, o.optInt("webapp_share", SHARE_ASK));
+        if (o.has("night_mode")) e.putInt(K_NIGHT_MODE, o.optInt("night_mode", NIGHT_LIGHT));
         if (o.has("models_migrated_v31")) e.putBoolean(K_MODELS_MIGRATED, o.optBoolean("models_migrated_v31", false));
         if (o.has("skills_seeded")) e.putBoolean(K_SKILLS_SEEDED, o.optBoolean("skills_seeded", false));
         if (o.has("skills_seeded_v60")) e.putBoolean(K_SKILLS_SEEDED_V60, o.optBoolean("skills_seeded_v60", false));

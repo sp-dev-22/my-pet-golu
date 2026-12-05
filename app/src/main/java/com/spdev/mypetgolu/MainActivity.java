@@ -2,7 +2,6 @@ package com.spdev.mypetgolu;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -29,6 +28,12 @@ public class MainActivity extends Activity implements PetView.Listener {
     private PetView pet;
     private TextView status;
 
+    // Night mode this Home instance was built with. Ui.isPaletteNight()
+    // is a process-wide static (the last activity to run applyTheme), so
+    // it cannot tell whether THIS activity is stale after Settings was
+    // opened on top of it - this per-instance flag can.
+    private boolean nightAtCreate = false;
+
     private LinearLayout navPanel;
     private ScrollView buddyScroll;
     private LinearLayout buddyContent;
@@ -38,6 +43,9 @@ public class MainActivity extends Activity implements PetView.Listener {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
+        nightAtCreate = Ui.isNight(this);
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -78,6 +86,14 @@ public class MainActivity extends Activity implements PetView.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        // Night mode may have changed while this home screen sat in the
+        // back stack (toggled in Settings): rebuild it in the new
+        // palette instead of showing the old one. After recreate() the
+        // palette matches, so this does not loop.
+        if (pet != null && Ui.isNight(this) != nightAtCreate) {
+            recreate();
+            return;
+        }
         if (pet != null) {
             pet.setLook(Prefs.getPalette(this), Prefs.getGender(this),
                     Prefs.getOutfit(this), Prefs.getAccessory(this), Prefs.getClothesColor(this),
@@ -124,11 +140,11 @@ public class MainActivity extends Activity implements PetView.Listener {
         status = new TextView(this);
         status.setText("Golu");
         status.setTextSize(14f);
-        status.setTextColor(0xFF5A3E2B);
+        status.setTextColor(Ui.INK);
         status.setTypeface(Typeface.DEFAULT_BOLD);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(16), dp(8), dp(16), dp(8));
-        status.setBackground(Ui.pill(this, 0xF2FFFFFF, 0xFFE0A800, 20));
+        status.setBackground(Ui.pill(this, Ui.CARD, Ui.LINE, 20));
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -237,7 +253,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         tv.setText(label);
         tv.setTextSize(12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(0xFF6B4A22);
+        tv.setTextColor(Ui.CHIP_INK);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(4), dp(11), dp(4), dp(11));
         tv.setBackground(Ui.pill(this, Ui.CHIP_BG, Ui.LINE, 14));
@@ -286,7 +302,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         title.setText("Buddy");
         title.setTextSize(18f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(0xFF5A3E2B);
+        title.setTextColor(Ui.INK);
         header.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView back = Ui.button(this, "Back", Ui.ACCENT);
@@ -338,7 +354,7 @@ public class MainActivity extends Activity implements PetView.Listener {
             g.setShape(GradientDrawable.OVAL);
             g.setColor(PetView.PALETTE[i][0]);
             g.setStroke(dp(pet.getPalette() == i ? 3 : 1.5f),
-                    pet.getPalette() == i ? 0xFF3E2723 : 0xFFB0A090);
+                    pet.getPalette() == i ? Ui.INK : Ui.MUTED);
             dot.setBackground(g);
             dot.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -406,7 +422,7 @@ public class MainActivity extends Activity implements PetView.Listener {
             g.setShape(GradientDrawable.OVAL);
             g.setColor(PetView.CLOTHES_COLORS[i]);
             g.setStroke(dp(pet.getClothesColor() == i ? 3 : 1.5f),
-                    pet.getClothesColor() == i ? 0xFF3E2723 : 0xFFB0A090);
+                    pet.getClothesColor() == i ? Ui.INK : Ui.MUTED);
             dot.setBackground(g);
             dot.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -491,7 +507,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         tv.setText(name);
         tv.setTextSize(15f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(0xFFB26A00);
+        tv.setTextColor(Ui.SECTION);
         tv.setPadding(0, dp(12), 0, dp(4));
         buddyContent.addView(tv);
     }
@@ -500,7 +516,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         TextView tv = new TextView(this);
         tv.setText(s);
         tv.setTextSize(11f);
-        tv.setTextColor(0xFF8A7360);
+        tv.setTextColor(Ui.MUTED);
         tv.setPadding(0, dp(6), 0, dp(2));
         return tv;
     }
@@ -510,7 +526,7 @@ public class MainActivity extends Activity implements PetView.Listener {
         tv.setText(label);
         tv.setTextSize(12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(selected ? Color.WHITE : 0xFF6B4A22);
+        tv.setTextColor(selected ? Ui.ON_ACCENT : Ui.CHIP_INK);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(6), dp(9), dp(6), dp(9));
         tv.setBackground(Ui.pill(this, selected ? Ui.ACCENT : Ui.CHIP_BG,

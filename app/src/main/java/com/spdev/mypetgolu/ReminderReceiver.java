@@ -10,22 +10,57 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
- * Daily study reminder. SettingsActivity schedules/cancels it via the
- * static methods below; when the alarm fires, a notification invites
- * the student back to Golu Study Buddy for a quick revision.
+ * Daily study reminder (SettingsActivity schedules/cancels it via the
+ * static methods below) plus one-off custom reminders the AI sets with
+ * [REMINDER:] markers. When an alarm fires, a notification invites the
+ * student back to Golu Study Buddy; the global reminder then re-schedules
+ * itself for the next day, and a custom reminder deletes itself after
+ * firing. Alarms are exact (setExactAndAllowWhileIdle) when the system
+ * allows exact alarms, and fall back to inexact while-idle alarms when
+ * it does not. BootReceiver re-schedules both after a reboot.
  * (Manifest registration is done separately.)
  */
 public class ReminderReceiver extends BroadcastReceiver {
 
+    /** Global daily reminder: fixed request code and notification id. */
     private static final int REQUEST_CODE = 7001;
     private static final int NOTIFICATION_ID = 7001;
     private static final String CHANNEL_ID = "golu_reminder";
 
+    /** Custom reminders: distinct action + extras, one alarm per reminder id. */
+    private static final String ACTION_CUSTOM =
+            "com.spdev.mypetgolu.ACTION_CUSTOM_REMINDER";
+    private static final String EXTRA_CUSTOM_ID = "custom_id";
+    private static final String EXTRA_CUSTOM_TEXT = "custom_text";
+
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent != null && ACTION_CUSTOM.equals(intent.getAction())) {
+            // a custom reminder fired: show its own text, then forget it
+            int id = intent.getIntExtra(EXTRA_CUSTOM_ID, 0);
+            String text = intent.getStringExtra(EXTRA_CUSTOM_TEXT);
+            if (text == null) text = "";
+            if (id != 0) Prefs.removeCustomReminder(context, id);
+            showNotification(context, "Golu reminder", text,
+                    id != 0 ? id : NOTIFICATION_ID);
+            return;
+        }
+        // the global daily reminder: fixed text, then tomorrow again
+        showNotification(context, "Time to study with Golu!",
+                "Open Golu Study Buddy to revise with Golu.", NOTIFICATION_ID);
+        if (Prefs.isReminderOn(context)) schedule(context);
+    }
+
+    private static void showNotification(Context context, String title, String text,
+                                         int notificationId) {
         NotificationManager nm = (NotificationManager)
                 context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
@@ -40,7 +75,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         Intent open = new Intent(context, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(
-                context, REQUEST_CODE, open, pendingIntentFlags());
+                context, notificationId, open, pendingIntentFlags());
 
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -48,13 +83,13 @@ public class ReminderReceiver extends BroadcastReceiver {
         } else {
             builder = new Notification.Builder(context);
         }
-        builder.setContentTitle("Time to study with Golu!")
-                .setContentText("Open Golu Study Buddy to revise with Golu.")
+        builder.setContentTitle(title)
+                .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(contentIntent)
                 .setAutoCancel(true);
 
-        nm.notify(NOTIFICATION_ID, builder.build());
+        nm.notify(notificationId, builder.build());
     }
 
     /** Schedules the daily reminder at the time saved in Settings. */
@@ -71,11 +106,10 @@ public class ReminderReceiver extends BroadcastReceiver {
             trigger.add(Calendar.DAY_OF_YEAR, 1);
         }
 
-        am.setInexactRepeating(AlarmManager.RTC_WAKEUP, trigger.getTimeInMillis(),
-                AlarmManager.INTERVAL_DAY, broadcastIntent(c));
+        setExactOrFallback(c, am, trigger.getTimeInMillis(), broadcastIntent(c));
     }
 
-    /** Cancels the daily reminder. */
+    /** Cancels the daily reminder. Custom reminders are left alone. */
     public static void cancel(Context c) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         PendingIntent pi = broadcastIntent(c);
@@ -83,9 +117,123 @@ public class ReminderReceiver extends BroadcastReceiver {
         pi.cancel();
     }
 
+    /** Cancels the daily reminder and every stored custom reminder (data wipe / restore). */
+    public static void cancelAll(Context c) {
+        cancel(c);
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        for (Skills.Reminder r : Prefs.getCustomReminders(c)) {
+            PendingIntent custom = customIntent(c, r);
+            if (am != null) am.cancel(custom);
+            custom.cancel();
+        }
+    }
+
+    /**
+     * True when this app may use exact alarms: always true before API 31
+     * (no permission existed), and AlarmManager.canScheduleExactAlarms()
+     * from API 31, where the user can switch it off in system settings.
+     */
+    public static boolean canScheduleExact(Context c) {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    /**
+     * One-shot exact alarm when allowed, inexact while-idle alarm when
+     * exact alarms are not permitted (API 31+). Before API 23 there is no
+     * while-idle variant, so plain setExact is used.
+     */
+    private static void setExactOrFallback(Context c, AlarmManager am,
+                                           long triggerMillis, PendingIntent pi) {
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (canScheduleExact(c)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi);
+            }
+        } else {
+            am.setExact(AlarmManager.RTC_WAKEUP, triggerMillis, pi);
+        }
+    }
+
+    // ------------------------------------------------------- custom reminders
+
+    /**
+     * Stores one custom reminder and arms its exact alarm. Returns the
+     * stored reminder (with its id).
+     */
+    public static Skills.Reminder scheduleCustom(Context c, long triggerMillis, String text) {
+        Skills.Reminder r = Prefs.addCustomReminder(c, triggerMillis, text);
+        scheduleCustomAlarm(c, r);
+        return r;
+    }
+
+    private static void scheduleCustomAlarm(Context c, Skills.Reminder r) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        setExactOrFallback(c, am, r.triggerMillis, customIntent(c, r));
+    }
+
+    /**
+     * Re-schedules every stored custom reminder (boot, restore). Reminders
+     * whose time already passed while the phone was off are dropped - they
+     * can no longer fire on time.
+     */
+    public static void scheduleAllCustom(Context c) {
+        long now = System.currentTimeMillis();
+        for (Skills.Reminder r : Prefs.getCustomReminders(c)) {
+            if (r.triggerMillis > now) {
+                scheduleCustomAlarm(c, r);
+            } else {
+                Prefs.removeCustomReminder(c, r.id);
+            }
+        }
+    }
+
+    /**
+     * Schedules each parsed [REMINDER:] marker and returns a short summary
+     * for a confirmation toast, or null when there is nothing to schedule.
+     * Chat and Talk both use this, so the confirmation reads the same.
+     */
+    public static String scheduleCustomReminders(Context c, List<Skills.Reminder> reminders) {
+        if (c == null || reminders == null || reminders.isEmpty()) return null;
+        int count = 0;
+        Skills.Reminder first = null;
+        for (Skills.Reminder r : reminders) {
+            if (r == null) continue;
+            scheduleCustom(c, r.triggerMillis, r.text);
+            if (first == null) first = r;
+            count++;
+        }
+        if (count == 0) return null;
+        String late = canScheduleExact(c) ? "" : " (may be late: exact alarms off)";
+        if (count == 1) {
+            return "Reminder set: " + formatReminderTime(first.triggerMillis)
+                    + " - " + first.text + late;
+        }
+        return count + " reminders set, first at "
+                + formatReminderTime(first.triggerMillis) + late;
+    }
+
+    /** "06 Dec 2026, 07:30" in Asia/Kolkata, for toasts. */
+    private static String formatReminderTime(long triggerMillis) {
+        SimpleDateFormat f = new SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+        return f.format(new Date(triggerMillis));
+    }
+
     private static PendingIntent broadcastIntent(Context c) {
         Intent intent = new Intent(c, ReminderReceiver.class);
         return PendingIntent.getBroadcast(c, REQUEST_CODE, intent, pendingIntentFlags());
+    }
+
+    private static PendingIntent customIntent(Context c, Skills.Reminder r) {
+        Intent intent = new Intent(c, ReminderReceiver.class);
+        intent.setAction(ACTION_CUSTOM);
+        intent.putExtra(EXTRA_CUSTOM_ID, r.id);
+        intent.putExtra(EXTRA_CUSTOM_TEXT, r.text);
+        return PendingIntent.getBroadcast(c, r.id, intent, pendingIntentFlags());
     }
 
     /** FLAG_IMMUTABLE exists from API 23; older versions just use UPDATE_CURRENT. */

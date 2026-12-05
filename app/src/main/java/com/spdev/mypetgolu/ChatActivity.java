@@ -65,6 +65,8 @@ public class ChatActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         db = new AppDb(this);
         aiDb = new AiDb(this);
@@ -179,7 +181,7 @@ public class ChatActivity extends Activity {
         sendBtn.setText("Send");
         sendBtn.setTextSize(14f);
         sendBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        sendBtn.setTextColor(0xFFFFFFFF);
+        sendBtn.setTextColor(Ui.ON_ACCENT);
         sendBtn.setGravity(Gravity.CENTER);
         sendBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         sendBtn.setBackground(Ui.pill(this, Ui.ACCENT, 0, 14));
@@ -614,13 +616,30 @@ public class ChatActivity extends Activity {
                                 new GeminiClient.Callback() {
                                     @Override
                                     public void onOk(String reply) {
-                                        long msgId = db.addMessage(chatId, AppDb.ROLE_AI, reply, "text");
-                                        boolean saved = autoSave(reply, skills, msgId, sendText);
+                                        Skills.ReminderParse remParsed =
+                                                Skills.extractReminders(reply);
+                                        Skills.MemoryParse parsed =
+                                                Skills.extractMemories(remParsed.cleaned);
+                                        String clean = parsed.cleaned;
+                                        long msgId = db.addMessage(chatId, AppDb.ROLE_AI, clean, "text");
+                                        boolean saved = autoSave(clean, skills, msgId, sendText);
+                                        int remembered = Skills.saveMemories(
+                                                ChatActivity.this, db, parsed.facts);
+                                        String reminderMsg = ReminderReceiver.scheduleCustomReminders(
+                                                ChatActivity.this, remParsed.reminders);
                                         clearAttachments();
                                         refreshMessages();
                                         scrollToBottom();
                                         setBusy(false);
                                         if (saved) Ui.toast(ChatActivity.this, "Saved to Library");
+                                        if (remembered > 0) {
+                                            Ui.toast(ChatActivity.this, remembered == 1
+                                                    ? "Yaad rakh liya"
+                                                    : "Yaad rakh liya (" + remembered + " facts)");
+                                        }
+                                        if (reminderMsg != null) {
+                                            Ui.toast(ChatActivity.this, reminderMsg);
+                                        }
                                     }
 
                                     @Override

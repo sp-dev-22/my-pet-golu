@@ -55,6 +55,8 @@ public class FilesActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Night mode: must run before super.onCreate (see Ui.applyTheme).
+        Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         db = new UserDb(this);
 
@@ -65,7 +67,7 @@ public class FilesActivity extends Activity {
         newBtn.setText("+ Folder");
         newBtn.setTextSize(13f);
         newBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        newBtn.setTextColor(0xFFFFFFFF);
+        newBtn.setTextColor(Ui.ON_ACCENT);
         newBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
         newBtn.setBackground(Ui.pill(this, Ui.ACCENT, 0, 12));
         newBtn.setOnClickListener(new View.OnClickListener() {

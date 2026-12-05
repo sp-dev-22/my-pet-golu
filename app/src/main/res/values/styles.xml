@@ -1,8 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowBackground">#FFF3D9</item>
         <item name="android:statusBarColor">#FFE9B8</item>
         <item name="android:navigationBarColor">#FFE9B8</item>
+    </style>
+
+    <!-- Night mode: applied in code by Ui.applyTheme() (setTheme before
+         super.onCreate) when the Night Mode preference resolves to dark.
+         Warm dark browns matching the dark Ui palette; the dark platform
+         theme also makes AlertDialogs dark. There is deliberately no
+         values-night/ folder: the app builds all UI in code from Ui
+         colours, so resource qualifiers would change nothing (the only
+         colour resource, launcher_bg, belongs to the launcher icon and
+         must stay light). -->
+    <style name="AppTheme.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF241A12</item>
+        <item name="android:statusBarColor">#FF241A12</item>
+        <item name="android:navigationBarColor">#FF241A12</item>
     </style>
 </resources>

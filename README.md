@@ -1,6 +1,15 @@
 # Golu Study Buddy
 
-**Version 0.9.0** — your study buddy.
+**Version 0.9.1** — your study buddy.
+
+New in 0.9.1: **Night mode** (Settings > Appearance: Light / Dark / System,
+warm dark colours; other screens pick it up the next time you open them),
+**AI-written memory** (Golu now saves durable facts you share, with a
+"Yaad rakh liya" toast, in Chat and Talk), **Talk mic fixed** (the STT chip
+is gone; the mic listens continuously and re-listens after Golu replies,
+and Talk attachments are now up to 10 files), and **exact reminders**
+(the daily study reminder now fires on time with an exact alarm, and Golu
+can set one-off reminders when you ask, e.g. "remind me tomorrow at 7:30 AM").
 
 Golu is a study buddy, not just a pet. He lives on your home screen -
 drawn entirely with Canvas code, no image assets - and is powered by
@@ -24,8 +33,9 @@ read them back in the reader, and let him build you learning web apps and games.
   the Library, delete one pair, select several pairs to delete at once, or
   clear the whole chat.
 - **Talk** - one persistent voice chat with Golu. Speak or type, Golu
-  replies out loud with lip-sync. Mic, voice replies and speech input can each
-  be switched on or off. Attach up to 3 files from folders or the Library.
+  replies out loud with lip-sync. Mic and voice replies can each
+  be switched on or off; while the mic is on it listens continuously and
+  re-listens after Golu finishes speaking. Attach up to 10 files from folders or the Library.
   Uses the light conversation model. The compact header leaves most of the
   screen for chatting. Long-press a message to manage it, like in Chats.
 - **Reader** - tap any notes, quiz, flashcard set, one-liner set or question
@@ -72,9 +82,10 @@ read them back in the reader, and let him build you learning web apps and games.
   and pick several per chat.
   Export / Import skills as JSON, PDF or ZIP.
 - **Memory** - facts Golu remembers about you, now one tap from Home. When
-  enabled, they are added to every chat's system prompt. "Suggest from chats"
-  uses the background model to propose new facts. Export / Import memories
-  as JSON, PDF or ZIP.
+  enabled, they are added to every chat's system prompt. Golu also saves
+  durable facts you share in Chat or Talk himself (with a "Yaad rakh liya"
+  toast); "Suggest from chats" uses the background model to propose new
+  facts. Export / Import memories as JSON, PDF or ZIP.
 - **Backup & Restore** - in Settings: **Backup** writes one ZIP file with
   everything (chats, library, files, skills, memory, settings) - except your
   Gemini API key, which is never exported. **Restore** validates the backup
@@ -84,7 +95,8 @@ read them back in the reader, and let him build you learning web apps and games.
   device, never in this repo), three model slots (agent, talk, helper)
   picked from your saved model list (presets: gemini-3.5-flash-lite,
   gemini-3.6-flash, gemini-3.8-flash), TTS & STT language (Hindi / English),
-  Talk toggles, web app result sharing and a daily study reminder. API errors show
+  Talk toggles, web app result sharing and a daily study reminder (exact alarm,
+  plus one-off reminders Golu sets when you ask him to remind you). API errors show
   full detail (model, HTTP status, Gemini's message) instead of a plain toast.
 
 ## Data & privacy

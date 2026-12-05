@@ -182,6 +182,11 @@ public class PetView extends View {
     // colours resolved each frame
     private int cBody, cDark, cBelly, cCheek;
 
+    // Night mode for the scene background (sky/moon/clouds/rug). Set once
+    // per frame at the top of drawBackground(); the pet himself keeps his
+    // own colours in both modes.
+    private boolean nightScene;
+
     // touch tracking
     private float downX, downY;
     private long downTime;
@@ -954,28 +959,44 @@ public class PetView extends View {
     // --------------------------------------------------------------- body bits
 
     private void drawBackground(Canvas c, float t) {
-        fill.setShader(new LinearGradient(0, 0, 0, h, 0xFFB9E4FF, 0xFFFFF4DC, Shader.TileMode.CLAMP));
+        // Night mode: a warm dark sky with a moon instead of the light
+        // blue day sky, so the home screen stays dark. The pet himself
+        // is drawn with his own colours either way.
+        nightScene = Ui.isNight(getContext());
+        if (nightScene) {
+            fill.setShader(new LinearGradient(0, 0, 0, h,
+                    0xFF241812, 0xFF3B2A1C, Shader.TileMode.CLAMP));
+        } else {
+            fill.setShader(new LinearGradient(0, 0, 0, h,
+                    0xFFB9E4FF, 0xFFFFF4DC, Shader.TileMode.CLAMP));
+        }
         c.drawRect(0, 0, w, h, fill);
         fill.setShader(null);
 
-        // sun
-        fc(c, w * 0.84f, h * 0.11f, 34f * density, 0x33FFD54F);
-        fc(c, w * 0.84f, h * 0.11f, 22f * density, 0x66FFE082);
+        // sun (day) / moon (night)
+        if (nightScene) {
+            fc(c, w * 0.84f, h * 0.11f, 34f * density, 0x22FFE9A8);
+            fc(c, w * 0.84f, h * 0.11f, 22f * density, 0xFFFFF3C4);
+        } else {
+            fc(c, w * 0.84f, h * 0.11f, 34f * density, 0x33FFD54F);
+            fc(c, w * 0.84f, h * 0.11f, 22f * density, 0x66FFE082);
+        }
 
         // drifting clouds
         drawCloud(c, (w * 0.18f + t * 6f * density) % (w + 200f * density) - 100f * density, h * 0.16f, 1f);
         drawCloud(c, (w * 0.62f + t * 4f * density) % (w + 200f * density) - 100f * density, h * 0.26f, 0.75f);
 
         // rug
-        fo(c, cx - R * 2.05f, floorY - R * 0.30f, cx + R * 2.05f, floorY + R * 0.34f, 0xFFFFDCA8);
-        stroke.setColor(0xFFF0BF78);
+        fo(c, cx - R * 2.05f, floorY - R * 0.30f, cx + R * 2.05f, floorY + R * 0.34f,
+                nightScene ? 0xFF6B4A2F : 0xFFFFDCA8);
+        stroke.setColor(nightScene ? 0xFF8A6A45 : 0xFFF0BF78);
         stroke.setStrokeWidth(3f * density);
         rf.set(cx - R * 2.05f, floorY - R * 0.30f, cx + R * 2.05f, floorY + R * 0.34f);
         c.drawOval(rf, stroke);
     }
 
     private void drawCloud(Canvas c, float x, float y, float s) {
-        fill.setColor(0xCCFFFFFF);
+        fill.setColor(nightScene ? 0x33FFFFFF : 0xCCFFFFFF);
         c.drawCircle(x, y, 26f * density * s, fill);
         c.drawCircle(x + 30f * density * s, y + 6f * density * s, 20f * density * s, fill);
         c.drawCircle(x - 30f * density * s, y + 8f * density * s, 18f * density * s, fill);

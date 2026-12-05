@@ -480,6 +480,21 @@ public class AppDb extends SQLiteOpenHelper {
 
     // ---------------------------------------------------------------- memory
 
+    /** True when this exact fact is already stored (ignoring surrounding
+     *  spaces and case, so the same fact is never saved twice). */
+    public boolean hasMemory(String fact) {
+        if (fact == null) return false;
+        String f = fact.trim();
+        if (f.isEmpty()) return false;
+        Cursor c = getReadableDatabase().query("memory", new String[]{"id"},
+                "fact=? COLLATE NOCASE", new String[]{f}, null, null, null);
+        try {
+            return c.moveToFirst();
+        } finally {
+            c.close();
+        }
+    }
+
     public long addMemory(String fact) {
         ContentValues v = new ContentValues();
         v.put("fact", fact);
