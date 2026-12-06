@@ -1,6 +1,10 @@
 # Golu Study Buddy
 
-**Version 0.9.3** — your study buddy.
+**Version 0.9.5** — your study buddy.
+
+New in 0.9.5: **Multiple APIs** (save several Gemini keys in Settings > API Keys, pick one per chat from the new API chip — Talk uses the default key), **SRS Revision Bank** (wrong quiz answers auto-save for spaced review: due cards, Know / Don't Know grading, Revision Quiz), **Stats + Streak** (daily study streak, quiz totals and accuracy, weak topics from Memory), **Talk mode types** (Normal / Quiz / Q&A — Riya asks one question at a time and scores you), **Flashcards Player** (one card at a time, tap to flip, Know / Don't Know, unknowns repeat), **Doubts Bank** (every doubt saved, grouped by topic, Ask AI reopens the Tutor chat), **Chat management** (rename/delete chats, edit/regenerate/delete/copy messages), **Pomodoro Timer** (25-min focus / 5-min break, in-app only), and **Banners + Themes** (custom home banner and accent colours: Orange, Green, Blue, Purple).
+
+New in 0.9.4: **Talk mic, single button only** (the Mic chip is gone — one big Mic button, tap once for one listening pass, with a watchdog and clear "didn't hear you" messages), **Reminders screen** (view, edit, delete and toggle every reminder; the global daily reminder moved here from Settings; exact-alarm permission state is shown so late firing is visible), **voice choice** (pick any TTS voice, plus speech speed and pitch in Settings > Voice), **API key in backup** (export includes the Gemini key and restore puts it back), **SP Ai Agent removed from the Library** (its quiz style lives on natively — one question at a time, explanation after answering, "Ask Riya — Doubt" on any question), **web-app results carry everything** (per-question breakdown plus an open-ended data object forwarded verbatim to Golu, and the AI feedback trigger only fires on a completed result), and **multi-skill prompts** (each skill's instructions in its own labelled section, strictest output format wins).
 
 New in 0.9.3: **Talk mic is now single-shot, by request** (continuous
 listening removed entirely — tap Mic once for one listening pass, tap again
@@ -73,11 +77,11 @@ read them back in the reader, and let him build you learning web apps and games.
 - **Web apps** - ask Golu (Web App Maker skill) to build a small learning web
   app or game: a 10-question quiz app, a Duolingo-style English game, a
   Read-Along-style reader. The app is one self-contained HTML file, saved to
-  the Library; tap Open to play it. Built in since 0.9.0: **SP Ai Agent 2.0**
-  - a full AI agent web app (chat, quiz, notes, flashcards, reminders, TTS)
-  - is already in the Library when you update; tap Open to use it. It asks
-  for its own Gemini API key inside the app (Master Settings), separate
-  from Golu's key in Settings. When you finish, the app sends its result
+  the Library; tap Open to play it. Removed in 0.9.4: the built-in
+  **SP Ai Agent 2.0** web app is no longer in the Library - its quiz
+  style (one question at a time, explanation after answering, doubts
+  sent to the Tutor) now lives in the native quiz reader instead.
+  When you finish, the app sends its result
   (score, answers, time - whatever the app tracks) to Golu only if you choose
   to share it: after each result you can Share with Golu or Don't share, and
   remember the choice - or set it once in Settings > Web apps ("Ask each time"

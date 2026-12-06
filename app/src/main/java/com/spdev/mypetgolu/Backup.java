@@ -41,9 +41,10 @@ import java.util.zip.ZipOutputStream;
  * - files/N_name: the actual user file bytes, referenced from
  *   data.json by each file's "zipEntry".
  *
- * The Gemini API key is NEVER in a backup: Prefs.exportSettings() leaves
- * it out, and Prefs.restoreSettings() ignores it even if a forged backup
- * contained one. After a restore the user re-enters the key in Settings.
+ * The Gemini API key IS in a backup (v0.9.4, at the user's request):
+ * Prefs.exportSettings() includes it and Prefs.restoreSettings()
+ * applies it, so chats work straight after a restore. Keep backup
+ * files private - anyone with the file has the key.
  *
  * Restore is validated BEFORE anything is touched: the manifest, the
  * format version, the data structure and every referenced file entry are
@@ -61,7 +62,7 @@ public final class Backup {
     /** Format version this build reads and writes. */
     public static final int FORMAT_VERSION = 1;
     /** App version that wrote the backup (informational). */
-    public static final String APP_VERSION = "0.9.3";
+    public static final String APP_VERSION = "0.9.5";
 
     /** Largest data.json accepted on restore (50 MB of text is plenty). */
     private static final long MAX_DATA_JSON_BYTES = 50L * 1024L * 1024L;
@@ -198,6 +199,7 @@ public final class Backup {
             o.put("title", ch.title);
             o.put("kind", ch.kind);
             o.put("model", ch.model == null ? "" : ch.model);
+            o.put("apiKeyId", ch.apiKeyId == null ? "" : ch.apiKeyId);
             o.put("skillIds", ch.skillIds == null ? "" : ch.skillIds);
             o.put("created", ch.created);
             o.put("updated", ch.updated);
@@ -233,7 +235,7 @@ public final class Backup {
         app.put("settings", setArr);
         data.put("appDb", app);
 
-        // --- preferences (the API key is never included - see Prefs)
+        // --- preferences (including the API key now - see Prefs)
         data.put("prefs", Prefs.exportSettings(c));
 
         JSONObject manifest = new JSONObject();
@@ -534,7 +536,8 @@ public final class Backup {
                                 o.optString("model", ""),
                                 skillIds,
                                 o.optLong("created", System.currentTimeMillis()),
-                                o.optLong("updated", System.currentTimeMillis()));
+                                o.optLong("updated", System.currentTimeMillis()),
+                                o.optString("apiKeyId", ""));
                         if (oldId > 0) chatMap.put(oldId, newId);
                         s.chats++;
                     } catch (Exception ex) {
@@ -621,7 +624,7 @@ public final class Backup {
                 s.files = filesResult[0];
                 skipped += filesResult[1];
             }
-            // preferences (the backup never contains the API key)
+            // preferences (including the API key, since v0.9.4)
             JSONObject prefs = data.optJSONObject("prefs");
             if (prefs != null) Prefs.restoreSettings(c, prefs);
             // safety net: a backup with no skills at all would leave chats

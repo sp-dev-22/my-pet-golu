@@ -27,12 +27,16 @@ public class MainActivity extends Activity implements PetView.Listener {
 
     private PetView pet;
     private TextView status;
+    private TextView bannerView;
 
     // Night mode this Home instance was built with. Ui.isPaletteNight()
     // is a process-wide static (the last activity to run applyTheme), so
     // it cannot tell whether THIS activity is stale after Settings was
     // opened on top of it - this per-instance flag can.
     private boolean nightAtCreate = false;
+    // Same for the accent colour (v0.9.5 C): Settings recreates itself
+    // on an accent change, but Home rebuilds on resume instead.
+    private int accentAtCreate = 0;
 
     private LinearLayout navPanel;
     private ScrollView buddyScroll;
@@ -46,21 +50,22 @@ public class MainActivity extends Activity implements PetView.Listener {
         // Night mode: must run before super.onCreate (see Ui.applyTheme).
         Ui.applyTheme(this);
         nightAtCreate = Ui.isNight(this);
+        accentAtCreate = Prefs.getAccentIndex(this);
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
         // seed the built-in skills once, off the UI thread (the v0.6.0/v0.7.0/
         // v0.8.0 flags re-run seeding once on existing installs for the new
-        // skills and prompt updates; the v0.9.0 flag seeds the built-in
-        // SP Ai Agent web app into the Library once; the v0.9.2 flag
-        // refreshes the built-in prompts - v0.9.1's [MEMORY:]/[REMINDER:]
+        // skills and prompt updates; the v0.9.4 flag removes the built-in
+        // SP Ai Agent web app from the Library once and refreshes the
+        // built-in prompts - v0.9.1's [MEMORY:]/[REMINDER:]
         // instructions never reached upgraded installs because every
         // older flag was already set, so seed() never ran there; the
         // v0.9.3 flag adds the Notes Maker skill the same way)
         if (!Prefs.isSkillsSeeded(this) || !Prefs.isSkillsSeededV60(this)
                 || !Prefs.isSkillsSeededV70(this) || !Prefs.isSkillsSeededV80(this)
-                || !Prefs.isWebAppSeededV90(this) || !Prefs.isSkillsSeededV92(this)
+                || !Prefs.isSpAiAgentRemovedV94(this) || !Prefs.isSkillsSeededV92(this)
                 || !Prefs.isSkillsSeededV93(this)) {
             new Thread(new Runnable() {
                 @Override
@@ -72,7 +77,7 @@ public class MainActivity extends Activity implements PetView.Listener {
                     Prefs.setSkillsSeededV80(MainActivity.this);
                     Prefs.setSkillsSeededV92(MainActivity.this);
                     Prefs.setSkillsSeededV93(MainActivity.this);
-                    BuiltinWebApps.seed(MainActivity.this);
+                    BuiltinWebApps.removeSpAiAgent(MainActivity.this);
                 }
             }).start();
         }
@@ -93,11 +98,12 @@ public class MainActivity extends Activity implements PetView.Listener {
     @Override
     protected void onResume() {
         super.onResume();
-        // Night mode may have changed while this home screen sat in the
-        // back stack (toggled in Settings): rebuild it in the new
-        // palette instead of showing the old one. After recreate() the
-        // palette matches, so this does not loop.
-        if (pet != null && Ui.isNight(this) != nightAtCreate) {
+        // Night mode or accent may have changed while this home screen
+        // sat in the back stack (toggled in Settings): rebuild it in the
+        // new palette instead of showing the old one. After recreate()
+        // the palette matches, so this does not loop.
+        if (pet != null && (Ui.isNight(this) != nightAtCreate
+                || Prefs.getAccentIndex(this) != accentAtCreate)) {
             recreate();
             return;
         }
@@ -109,6 +115,8 @@ public class MainActivity extends Activity implements PetView.Listener {
         // the buddy may have been renamed in Settings while Home sat in
         // the back stack: refresh the name pill too
         if (status != null) status.setText(Prefs.getBuddyName(this));
+        // the home banner may have been edited in Settings too
+        refreshBanner();
     }
 
     @Override
@@ -135,6 +143,24 @@ public class MainActivity extends Activity implements PetView.Listener {
         // full-screen with the panel overlapping his lower body).
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
+
+        // home banner (v0.9.5 C): the user's text + emoji on their
+        // chosen colour, above Golu; edited in Settings > Home banner
+        bannerView = new TextView(this);
+        bannerView.setTextSize(15f);
+        bannerView.setTypeface(Typeface.DEFAULT_BOLD);
+        bannerView.setTextColor(0xFFFFFFFF);
+        bannerView.setGravity(Gravity.CENTER);
+        bannerView.setPadding(dp(12), dp(9), dp(12), dp(9));
+        LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerLp.leftMargin = dp(16);
+        bannerLp.rightMargin = dp(16);
+        bannerLp.topMargin = dp(8);
+        bannerLp.bottomMargin = dp(4);
+        bannerView.setLayoutParams(bannerLp);
+        column.addView(bannerView);
+        refreshBanner();
 
         pet = new PetView(this);
         column.addView(pet, new LinearLayout.LayoutParams(
@@ -254,7 +280,25 @@ public class MainActivity extends Activity implements PetView.Listener {
                 startActivity(new Intent(MainActivity.this, SettingsActivity.class));
             }
         }));
+        // v0.9.5 workstream B: the SRS Revision Bank, one tap from Home
+        row3.addView(navButton("Review", new Runnable() {
+            @Override
+            public void run() {
+                startActivity(new Intent(MainActivity.this, ReviewActivity.class));
+            }
+        }));
         panel.addView(row3);
+
+        // v0.9.5 C: Pomodoro timer, one tap from Home
+        LinearLayout row4 = new LinearLayout(this);
+        row4.setOrientation(LinearLayout.HORIZONTAL);
+        row4.addView(navButton("Timer", new Runnable() {
+            @Override
+            public void run() {
+                startActivity(new Intent(MainActivity.this, PomodoroActivity.class));
+            }
+        }));
+        panel.addView(row4);
         return panel;
     }
 
@@ -281,6 +325,13 @@ public class MainActivity extends Activity implements PetView.Listener {
         lp.bottomMargin = dp(4);
         tv.setLayoutParams(lp);
         return tv;
+    }
+
+    /** Home banner text + emoji + colour from Prefs (v0.9.5 C). */
+    private void refreshBanner() {
+        if (bannerView == null) return;
+        bannerView.setText(Prefs.getBannerEmoji(this) + " " + Prefs.getBannerText(this));
+        bannerView.setBackground(Ui.pill(this, Prefs.getBannerColor(this), 0, 14));
     }
 
     // ------------------------------------------------------------ buddy panel

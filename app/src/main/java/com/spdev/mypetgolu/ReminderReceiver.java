@@ -169,25 +169,52 @@ public class ReminderReceiver extends BroadcastReceiver {
         return r;
     }
 
-    private static void scheduleCustomAlarm(Context c, Skills.Reminder r) {
+    /** Arms (or re-arms) the alarm for one stored custom reminder. */
+    public static void scheduleCustomAlarm(Context c, Skills.Reminder r) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         setExactOrFallback(c, am, r.triggerMillis, customIntent(c, r));
     }
 
+    /** Cancels the alarm for one stored custom reminder (toggle off / delete / edit). */
+    public static void cancelCustomAlarm(Context c, Skills.Reminder r) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent custom = customIntent(c, r);
+        if (am != null) am.cancel(custom);
+        custom.cancel();
+    }
+
     /**
      * Re-schedules every stored custom reminder (boot, restore). Reminders
      * whose time already passed while the phone was off are dropped - they
-     * can no longer fire on time.
+     * can no longer fire on time. Switched-off reminders are never armed,
+     * so toggling one off in the Reminders screen survives a reboot.
      */
     public static void scheduleAllCustom(Context c) {
         long now = System.currentTimeMillis();
         for (Skills.Reminder r : Prefs.getCustomReminders(c)) {
+            if (!r.enabled) continue;
             if (r.triggerMillis > now) {
                 scheduleCustomAlarm(c, r);
             } else {
                 Prefs.removeCustomReminder(c, r.id);
             }
+        }
+    }
+
+    /**
+     * Re-arms every stored custom reminder that is switched on and still
+     * in the future - used when the Reminders screen is opened, so an
+     * exact-alarm permission granted in system settings takes effect on
+     * the alarms already set. Unlike scheduleAllCustom this never deletes
+     * anything: a reminder whose time passed stays listed so the user can
+     * see it, edit it to a new time, or delete it.
+     */
+    public static void rescheduleAllCustom(Context c) {
+        long now = System.currentTimeMillis();
+        for (Skills.Reminder r : Prefs.getCustomReminders(c)) {
+            if (!r.enabled) continue;
+            if (r.triggerMillis > now) scheduleCustomAlarm(c, r);
         }
     }
 

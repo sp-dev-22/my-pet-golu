@@ -13,6 +13,9 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -54,6 +57,16 @@ public class GoluVoice {
     private SpeechRecognizer recognizer;
     private SttListener sttListener;
     private boolean listening = false;
+    /**
+     * True once onReadyForSpeech arrived for the current pass. A pass
+     * whose recognizer never becomes ready (service died, slow bind)
+     * would otherwise leave {@link #listening} true forever with a dead
+     * mic and the Mic button stuck on "Listening…" - the watchdog below
+     * ends such a pass with an error instead (see armSttWatchdog).
+     */
+    private boolean sttReady = false;
+    /** Fires when a pass never becomes ready; cleared on every pass end. */
+    private Runnable sttWatchdog;
     // Session id, bumped every time the recognizer is destroyed: a
     // destroyed recognizer can still deliver one late onError/onResults,
     // and without this the stale callback would land on the NEW pass's
@@ -82,12 +95,10 @@ public class GoluVoice {
                 hindiAvailable = res != TextToSpeech.LANG_MISSING_DATA
                         && res != TextToSpeech.LANG_NOT_SUPPORTED;
                 if (!hindiAvailable) tts.setLanguage(Locale.US);
-                tts.setSpeechRate(0.95f);
-                // voice + pitch for the buddy's gender (a girl gets a
-                // female voice when the phone has one - see
-                // applyGenderVoice); this also sets the pitch, so no
-                // setPitch call here
-                applyGenderVoice();
+                // rate + voice + pitch from Settings (a manual voice pick
+                // wins over the gender auto-pick until reset - see
+                // applyVoiceSettings)
+                applyVoiceSettings();
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
                     public void onStart(final String id) {
@@ -125,8 +136,8 @@ public class GoluVoice {
                     && res != TextToSpeech.LANG_NOT_SUPPORTED;
             if (!hindiAvailable) tts.setLanguage(Locale.US);
             // setLanguage can reset the voice to the locale default, so
-            // re-pick the gender voice after every language change
-            applyGenderVoice();
+            // re-apply the full voice setup after every language change
+            applyVoiceSettings();
         }
     }
 
@@ -184,19 +195,22 @@ public class GoluVoice {
      * when no female voice exists the current voice stays and the pitch
      * goes slightly higher (1.3) so she still sounds different. Boy:
      * the default voice at the normal pitch (1.15) - the behaviour
-     * before v0.9.3. Safe to call any time TTS is ready (init, language
-     * change, returning to Talk after the gender changed in the Buddy
-     * panel); a no-op when TTS is not ready yet. Never touches STT.
+     * before v0.9.3. A pitch the user picked in Settings (v0.9.4)
+     * overrides the auto pitch on every path. Safe to call any time
+     * TTS is ready (init, language change, returning to Talk after the
+     * gender changed in the Buddy panel); a no-op when TTS is not
+     * ready yet. Never touches STT.
      */
     public void applyGenderVoice() {
         if (!ttsReady || tts == null) return;
+        float manualPitch = Prefs.getTtsPitch(ctx);
         boolean girl = Prefs.getGender(ctx) == 1;
         if (!girl) {
             try {
                 tts.setVoice(null); // back to the default voice
             } catch (Exception ignored) {
             }
-            tts.setPitch(1.15f);
+            tts.setPitch(manualPitch > 0 ? manualPitch : 1.15f);
             return;
         }
         Voice female = null;
@@ -210,10 +224,129 @@ public class GoluVoice {
                 tts.setVoice(female);
             } catch (Exception ignored) {
             }
-            tts.setPitch(1.15f);
+            tts.setPitch(manualPitch > 0 ? manualPitch : 1.15f);
         } else {
-            tts.setPitch(1.3f);
+            tts.setPitch(manualPitch > 0 ? manualPitch : 1.3f);
         }
+    }
+
+    /**
+     * Applies the full voice setup from Settings: speech rate, then the
+     * voice - a manually picked voice wins over the gender auto-pick
+     * until the user resets it in Settings - then the pitch. Called on
+     * TTS init, on language change, and when Talk resumes (gender or
+     * Settings may have changed while it sat in the back stack). When
+     * the picked voice is gone (engine uninstalled / voice data wiped)
+     * it falls back to the gender auto-pick instead of staying silent.
+     * Safe any time TTS is ready; a no-op otherwise. Never touches STT.
+     */
+    public void applyVoiceSettings() {
+        if (!ttsReady || tts == null) return;
+        tts.setSpeechRate(Prefs.getTtsRate(ctx));
+        String manual = Prefs.getTtsVoiceName(ctx);
+        if (manual != null && !manual.isEmpty()) {
+            Voice picked = null;
+            try {
+                picked = findVoiceByName(tts.getVoices(), manual);
+            } catch (Exception ignored) {
+                // some engines throw from getVoices(): fall through to auto
+            }
+            if (picked != null) {
+                try {
+                    tts.setVoice(picked);
+                } catch (Exception ignored) {
+                }
+                float pitch = Prefs.getTtsPitch(ctx);
+                tts.setPitch(pitch > 0 ? pitch : 1.15f);
+                return;
+            }
+        }
+        applyGenderVoice();
+    }
+
+    /** First voice in the set whose name matches, or null. */
+    static Voice findVoiceByName(Set<Voice> voices, String name) {
+        if (voices == null || name == null || name.isEmpty()) return null;
+        for (Voice v : voices) {
+            if (v != null && name.equals(v.getName())) return v;
+        }
+        return null;
+    }
+
+    // -------------------------------------------- listing voices (Settings)
+
+    public interface VoiceListListener {
+        void onVoices(List<Voice> voices);
+    }
+
+    /**
+     * Lists the device's TTS voices for the Settings picker, delivered
+     * on the main thread. Filtered to the current TTS language (Hindi
+     * first); when the engine has no voice in that language at all,
+     * every voice is returned so the picker is never empty. The
+     * temporary engine is shut down before the callback runs. Never
+     * touches STT.
+     */
+    public static void listVoices(final Context context, final Locale preferred,
+                                  final VoiceListListener listener) {
+        final Context appCtx = context.getApplicationContext();
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        final TextToSpeech[] holder = new TextToSpeech[1];
+        holder[0] = new TextToSpeech(appCtx, new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                final List<Voice> out = new ArrayList<>();
+                if (status == TextToSpeech.SUCCESS && holder[0] != null) {
+                    try {
+                        holder[0].setLanguage(preferred);
+                        out.addAll(filterVoices(holder[0].getVoices(), preferred));
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    if (holder[0] != null) holder[0].shutdown();
+                } catch (Exception ignored) {
+                }
+                holder[0] = null;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (listener != null) listener.onVoices(out);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * Voices in the preferred language, sorted by name; every voice
+     * when none matches the language, so the picker is never empty.
+     */
+    static List<Voice> filterVoices(Set<Voice> voices, Locale preferred) {
+        List<Voice> out = new ArrayList<>();
+        if (voices == null) return out;
+        String prefLang = preferred == null ? "hi" : preferred.getLanguage();
+        List<Voice> all = new ArrayList<>();
+        for (Voice v : voices) {
+            if (v == null) continue;
+            all.add(v);
+            Locale vl = v.getLocale();
+            if (vl != null && prefLang.equals(vl.getLanguage())) out.add(v);
+        }
+        if (out.isEmpty()) out.addAll(all);
+        Collections.sort(out, new Comparator<Voice>() {
+            @Override
+            public int compare(Voice a, Voice b) {
+                String na = a.getName() == null ? "" : a.getName();
+                String nb = b.getName() == null ? "" : b.getName();
+                int c = na.compareToIgnoreCase(nb);
+                if (c != 0) return c;
+                String la = a.getLocale() == null ? "" : a.getLocale().toString();
+                String lb = b.getLocale() == null ? "" : b.getLocale().toString();
+                return la.compareToIgnoreCase(lb);
+            }
+        });
+        return out;
     }
 
     /** Speaks, replacing anything currently spoken. */
@@ -345,6 +478,13 @@ public class GoluVoice {
             return;
         }
         ensureRecognizer();
+        if (recognizer == null) {
+            // createSpeechRecognizer can return null when no recognition
+            // service is available: report it instead of leaving the Mic
+            // button stuck on "Listening…" with a dead mic
+            postSttError("Speech recognition is not available on this device.");
+            return;
+        }
         beginListening(languageTag);
     }
 
@@ -353,11 +493,15 @@ public class GoluVoice {
         if (recognizer != null) return;
         final int mySession = sttSession;
         recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
+        if (recognizer == null) return; // no service: startListening reports it
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override
             public void onReadyForSpeech(Bundle params) {
                 if (mySession != sttSession) return;
                 listening = true;
+                // the pass is genuinely live now: the watchdog stands down
+                sttReady = true;
+                cancelSttWatchdog();
             }
 
             @Override
@@ -383,11 +527,17 @@ public class GoluVoice {
             public void onError(int error) {
                 if (mySession != sttSession) return;
                 listening = false;
+                cancelSttWatchdog();
                 // Single-shot: every error ends the pass. No restart -
                 // the user taps Mic again for the next pass.
-                if (error == SpeechRecognizer.ERROR_NO_MATCH
-                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                // SPEECH_TIMEOUT is its own message (not NOMATCH): it
+                // means the user never started speaking before the
+                // recognizer gave up, so Talk can tell them to speak
+                // right after tapping Mic instead of staying silent.
+                if (error == SpeechRecognizer.ERROR_NO_MATCH) {
                     postSttError("NOMATCH");
+                } else if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    postSttError("TIMEOUT");
                 } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     postSttError("Microphone permission needed.");
                 } else if (error == SpeechRecognizer.ERROR_CLIENT
@@ -402,6 +552,7 @@ public class GoluVoice {
             public void onResults(Bundle results) {
                 if (mySession != sttSession) return;
                 listening = false;
+                cancelSttWatchdog();
                 ArrayList<String> list = results.getStringArrayList(
                         SpeechRecognizer.RESULTS_RECOGNITION);
                 if (list == null || list.isEmpty()) {
@@ -421,9 +572,22 @@ public class GoluVoice {
         });
     }
 
-    /** Starts one listen pass with long silence windows (fewer early cutoffs). */
+    /**
+     * Starts one listen pass with long silence windows (fewer early cutoffs).
+     * The COMPLETE_SILENCE window is generous on purpose: it is the
+     * recognizer's tolerance for silence, so a slow speaker - or one who
+     * pauses mid-sentence - is not cut off after 1-2 s. (The wait for the
+     * user to START speaking is the recognition service's own timeout and
+     * no EXTRA_* value extends it, so a pass that ends before any speech
+     * is reported as TIMEOUT and Talk tells the user to speak right
+     * after tapping Mic.) POSSIBLY_COMPLETE stays shorter so a finished
+     * sentence still returns its result promptly.
+     */
     private void beginListening(String languageTag) {
-        if (recognizer == null) return;
+        if (recognizer == null) {
+            postSttError("Speech recognition is not available on this device.");
+            return;
+        }
         if (listening) {
             // already listening: a second startListening would go BUSY
             // and kill the live pass
@@ -434,15 +598,49 @@ public class GoluVoice {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag);
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         // wait longer before deciding the user has stopped speaking
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500);
         try {
             recognizer.startListening(i);
             listening = true;
+            sttReady = false;
+            // if onReadyForSpeech never arrives the pass is wedged: the
+            // watchdog ends it with an error instead of leaving
+            // listening=true forever with a dead mic
+            armSttWatchdog();
         } catch (Exception e) {
             listening = false;
             postSttError("Could not start listening.");
+        }
+    }
+
+    /**
+     * Ends the current pass with an error when the recognizer never
+     * became ready (no onReadyForSpeech within 6 s of startListening).
+     * A service bind is normally well under a second, so 6 s means the
+     * pass is genuinely stuck. Never restarts anything - the user taps
+     * Mic again for the next pass.
+     */
+    private void armSttWatchdog() {
+        cancelSttWatchdog();
+        final int mySession = sttSession;
+        sttWatchdog = new Runnable() {
+            @Override
+            public void run() {
+                if (mySession != sttSession) return;
+                if (!listening || sttReady) return;
+                cancelListening();
+                postSttError("Mic didn't start - tap Mic again.");
+            }
+        };
+        main.postDelayed(sttWatchdog, 6000);
+    }
+
+    private void cancelSttWatchdog() {
+        if (sttWatchdog != null) {
+            main.removeCallbacks(sttWatchdog);
+            sttWatchdog = null;
         }
     }
 
@@ -455,6 +653,8 @@ public class GoluVoice {
      */
     public void cancelListening() {
         sttSession++;
+        cancelSttWatchdog();
+        sttReady = false;
         if (recognizer != null) {
             try {
                 recognizer.cancel();

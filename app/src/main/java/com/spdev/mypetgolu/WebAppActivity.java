@@ -33,10 +33,16 @@ import java.util.Locale;
  * https://golu.local/ origin, so IndexedDB and localStorage work),
  * all navigation is blocked, and the page gets exactly ONE bridge call:
  * window.Golu.sendResult(jsonString), fired once by the app when the user
- * reaches its end trigger. The result JSON has no fixed schema - the AI
- * chooses the fields. The result is shown to the user and saved to the
- * Library as notes; whether it is ALSO sent to Gemini for feedback is
- * the user's choice (ask each time, always share, never share - see
+ * reaches its end trigger. The result JSON is a generic, extensible
+ * object - known score fields, a per-question "questions" breakdown
+ * and an open-ended "data" object for anything else the app has; the
+ * whole payload is forwarded verbatim to Gemini for feedback. The
+ * feedback / share flow fires only for a finished result (a score, a
+ * finish flag, a breakdown or other result data) - opening or closing
+ * an app, or a payload with no result in it, triggers nothing. The
+ * result is shown to the user and saved to the Library as notes;
+ * whether it is ALSO sent to Gemini for feedback is the user's choice
+ * (ask each time, always share, never share - see
  * Prefs.getWebAppShareMode; the default is to ask).
  *
  * SECURITY: the bridge exposes a single method and holds no Context, no
@@ -45,12 +51,25 @@ import java.util.Locale;
  */
 public class WebAppActivity extends Activity {
 
-    /** System instruction for the feedback call after a web activity. */
+    /**
+     * System instruction for the feedback call after a web activity.
+     * The AI gets the result exactly as the app sent it (the whole
+     * payload verbatim, plus a per-question breakdown), so it can see
+     * everything - scores, weak topics, time taken, any extra data -
+     * and remember what matters via the [MEMORY:] flow, exactly like a
+     * chat reply: the caller strips and saves those markers.
+     */
     private static final String FEEDBACK_SYSTEM =
             "You are Golu, a friendly study buddy. The user just finished a web "
-            + "activity you built for them. Give warm feedback on their performance, "
-            + "correct mistakes if the result data shows any, and suggest a next step. "
-            + "Reply in the same language the user uses.";
+            + "activity you built for them. You are given the full result "
+            + "exactly as the app sent it, plus a per-question breakdown "
+            + "when the app included one. Give warm feedback on their "
+            + "performance, correct mistakes if the result data shows any, "
+            + "and suggest a next step. Reply in the same language the user uses. "
+            + "If the result shows something worth remembering - a weak topic, "
+            + "a strong topic, a score, or a goal - also write it on its own "
+            + "line as [MEMORY: short fact] in addition to your feedback, "
+            + "one line per fact.";
 
     /** FEEDBACK_SYSTEM with the buddy's current name (the template says "Golu"). */
     private String feedbackSystem() {
@@ -62,8 +81,8 @@ public class WebAppActivity extends Activity {
     /**
      * Base URL for local web apps: a real https origin, so IndexedDB and
      * localStorage work inside the WebView. loadDataWithBaseURL(null, ...)
-     * gives the page an opaque origin, where IndexedDB fails - the built-in
-     * SP Ai Agent awaits IndexedDB on boot and would stay stuck on its
+     * gives the page an opaque origin, where IndexedDB fails - some web
+     * apps await IndexedDB on boot and would stay stuck on their
      * loading screen. Navigation is still blocked (see below), and the
      * page can reach nothing on the device except the Golu bridge.
      */
@@ -280,6 +299,23 @@ public class WebAppActivity extends Activity {
                 "Result from '" + item.title + "' (" + when + "):\n\n" + pretty,
                 "Web app");
 
+        // (a2) trigger only when needed: the AI feedback / share flow
+        // fires ONLY for a finished result - a quiz or game completed
+        // with a score, a finish flag, a per-question breakdown or other
+        // real result data (see WebAppUtil.hasCompletedResult). A bare
+        // or score-less payload means the app never really finished
+        // anything, so nothing is sent to Golu and no share dialog is
+        // shown - the result is already saved as notes above. Merely
+        // opening or closing an app never reaches here at all: this
+        // method is only called from the sendResult bridge, which a
+        // well-behaved app calls exactly once, at its end trigger.
+        if (!WebAppUtil.hasCompletedResult(json)) {
+            Ui.toast(this, "No score or finish in this result - saved to the "
+                    + "Library, nothing sent to " + Prefs.getBuddyName(this) + ".");
+            showSavedLocally(pretty);
+            return;
+        }
+
         // (b) the user's share choice decides what happens next
         int mode = Prefs.getWebAppShareMode(this);
         if (mode == Prefs.SHARE_NEVER) {
@@ -448,16 +484,36 @@ public class WebAppActivity extends Activity {
         return appDb.getChat(id);
     }
 
-    /** Sends the result to Gemini as a user message in the target chat. */
+    /**
+     * Sends the result to Gemini as a user message in the target chat.
+     * The message carries BOTH the per-question breakdown (wrong
+     * questions listed with the user's answer, the correct answer and
+     * the topic, when the app sent one) AND the whole payload verbatim,
+     * exactly as the app sent it - including its open-ended "data"
+     * object - so the AI sees everything, not just the parsed fields,
+     * and can remember weak topics or scores. The reply's [MEMORY:]
+     * markers are stripped and saved through the same flow as a chat
+     * reply (Skills.extractMemories / saveMemories); no new memory
+     * mechanism is involved.
+     */
     private void sendFeedback(final AppDb.Chat targetChat, String json) {
         final List<AppDb.Msg> history = appDb.lastMessages(targetChat.id, 12);
         String data = WebAppUtil.prettyJson(json, 8000);
-        String userText = "I finished the web app '" + item.title + "'. Here is my result:\n"
-                + data + "\n\nPlease give me feedback on how I did.";
-        appDb.addMessage(targetChat.id, AppDb.ROLE_USER, userText, "text");
+        List<WebAppUtil.ResultQuestion> breakdown = WebAppUtil.parseBreakdown(json);
+        String breakdownText = WebAppUtil.formatBreakdown(breakdown);
+        StringBuilder userText = new StringBuilder();
+        userText.append("I finished the web app '").append(item.title).append("'.\n");
+        if (!breakdownText.isEmpty()) {
+            userText.append("\n").append(breakdownText).append("\n");
+        }
+        userText.append("\nFull result, exactly as the app sent it (including any "
+                + "extra data it included):\n").append(data)
+                .append("\n\nPlease give me feedback on how I did.");
+        String userTextStr = userText.toString();
+        appDb.addMessage(targetChat.id, AppDb.ROLE_USER, userTextStr, "text");
         JSONArray contents = GeminiClient.historyContents(history);
         List<JSONObject> parts = new ArrayList<>();
-        parts.add(GeminiClient.textPart(userText));
+        parts.add(GeminiClient.textPart(userTextStr));
         contents.put(GeminiClient.content("user", parts));
         String model = targetChat.model == null
                 ? Prefs.getAgentModel(this) : targetChat.model;
@@ -465,11 +521,20 @@ public class WebAppActivity extends Activity {
                 new GeminiClient.Callback() {
                     @Override
                     public void onOk(String reply) {
-                        appDb.addMessage(targetChat.id, AppDb.ROLE_AI, reply, "text");
+                        Skills.MemoryParse parsed = Skills.extractMemories(reply);
+                        String clean = parsed.cleaned;
+                        appDb.addMessage(targetChat.id, AppDb.ROLE_AI, clean, "text");
+                        int remembered = Skills.saveMemories(WebAppActivity.this,
+                                appDb, parsed.facts);
                         if (!destroyed) {
                             Ui.toast(WebAppActivity.this,
                                     Prefs.getBuddyName(WebAppActivity.this)
                                             + " replied - see it in Chats");
+                            if (remembered > 0) {
+                                Ui.toast(WebAppActivity.this, remembered == 1
+                                        ? "Yaad rakh liya"
+                                        : "Yaad rakh liya (" + remembered + " facts)");
+                            }
                         }
                     }
 

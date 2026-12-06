@@ -48,8 +48,26 @@ public final class Ui {
     private static final int LIGHT_CARD = 0xFFFFFFFF;
     private static final int LIGHT_INK = 0xFF4E342E;
     private static final int LIGHT_MUTED = 0xFF8A7360;
-    private static final int LIGHT_ACCENT = 0xFFEF6C00;
-    private static final int LIGHT_ACCENT_DARK = 0xFFE65100;
+    // Accent colours (v0.9.5 C): one {accent, accentDark} pair per
+    // Prefs.ACCENT_NAMES entry, for the light palette and the dark
+    // palette. Orange (index 0) is the pre-v0.9.5 look, so a fresh
+    // install looks exactly as before. ON_ACCENT is unchanged: white
+    // text on the light fills, dark-brown text on the brightened dark
+    // fills - both stay readable for all four accents.
+    // {Orange, Green, Blue, Purple}
+    private static final int[][] ACCENTS_LIGHT = {
+            {0xFFEF6C00, 0xFFE65100},
+            {0xFF2E7D32, 0xFF1B5E20},
+            {0xFF1565C0, 0xFF0D47A1},
+            {0xFF7B1FA2, 0xFF6A1B9A}
+    };
+    private static final int[][] ACCENTS_DARK = {
+            {0xFFFF9E40, 0xFFFFB74D},
+            {0xFF81C784, 0xFF66BB6A},
+            {0xFF64B5F6, 0xFF42A5F5},
+            {0xFFBA68C8, 0xFFAB47BC}
+    };
+
     private static final int LIGHT_GREEN = 0xFF2E7D32;
     private static final int LIGHT_BLUE = 0xFF1565C0;
     private static final int LIGHT_RED = 0xFFC62828;
@@ -71,8 +89,6 @@ public final class Ui {
     private static final int DARK_CARD = 0xFF3A2A1B;
     private static final int DARK_INK = 0xFFFFEFD6;
     private static final int DARK_MUTED = 0xFFC9A98B;
-    private static final int DARK_ACCENT = 0xFFFF9E40;
-    private static final int DARK_ACCENT_DARK = 0xFFFFB74D;
     private static final int DARK_GREEN = 0xFF81C784;
     private static final int DARK_BLUE = 0xFF64B5F6;
     private static final int DARK_RED = 0xFFE57373;
@@ -91,8 +107,8 @@ public final class Ui {
     public static int CARD = LIGHT_CARD;
     public static int INK = LIGHT_INK;
     public static int MUTED = LIGHT_MUTED;
-    public static int ACCENT = LIGHT_ACCENT;
-    public static int ACCENT_DARK = LIGHT_ACCENT_DARK;
+    public static int ACCENT = ACCENTS_LIGHT[0][0];
+    public static int ACCENT_DARK = ACCENTS_LIGHT[0][1];
     public static int GREEN = LIGHT_GREEN;
     public static int BLUE = LIGHT_BLUE;
     public static int RED = LIGHT_RED;
@@ -146,17 +162,19 @@ public final class Ui {
     public static void applyTheme(Activity a) {
         boolean night = isNight(a);
         if (night) a.setTheme(R.style.AppTheme_Dark);
-        applyPalette(night);
+        applyPalette(night, Prefs.getAccentIndex(a));
     }
 
-    private static void applyPalette(boolean night) {
+    private static void applyPalette(boolean night, int accent) {
+        if (accent < 0 || accent >= Prefs.ACCENT_NAMES.length) accent = 0;
+        int[] pair = (night ? ACCENTS_DARK : ACCENTS_LIGHT)[accent];
         BG = night ? DARK_BG : LIGHT_BG;
         PANEL = night ? DARK_PANEL : LIGHT_PANEL;
         CARD = night ? DARK_CARD : LIGHT_CARD;
         INK = night ? DARK_INK : LIGHT_INK;
         MUTED = night ? DARK_MUTED : LIGHT_MUTED;
-        ACCENT = night ? DARK_ACCENT : LIGHT_ACCENT;
-        ACCENT_DARK = night ? DARK_ACCENT_DARK : LIGHT_ACCENT_DARK;
+        ACCENT = pair[0];
+        ACCENT_DARK = pair[1];
         GREEN = night ? DARK_GREEN : LIGHT_GREEN;
         BLUE = night ? DARK_BLUE : LIGHT_BLUE;
         RED = night ? DARK_RED : LIGHT_RED;

@@ -33,12 +33,21 @@ import java.util.List;
 /**
  * Single persistent voice conversation with Golu ("Talk").
  * Talk by typing or by mic, Golu replies with text and voice (TTS)
- * with lip-sync. Two toggles control mic and voice. The mic is
+ * with lip-sync. The big Mic button is the ONLY mic control (v0.9.4:
+ * the Mic chip gate is gone - it could silently veto the button, so
+ * the button does nothing but toast when the chip was off). The mic is
  * single-shot: one tap starts one listening pass, which ends as soon
  * as Golu hears a result, hears nothing, or hits an error - the user
  * taps Mic again for the next turn. Nothing re-starts listening on
  * its own, not after Golu finishes speaking and not on silence.
  * Up to 10 files can be attached from folders or the Library.
+ * Talk modes (v0.9.5 C): Normal (free chat, as before), Quiz (Riya
+ * asks one MCQ at a time from the Quiz Maker skill, marks each answer
+ * and gives a score at the end) and Q&A (Riya asks Questions Asker
+ * questions one by one and judges each answer). The mode is picked
+ * with chips at the top and remembered in Prefs. In Quiz/Q&A mode a
+ * typed or spoken message is an answer (or a topic), not a free chat
+ * message - it never reaches the Tutor prompt.
  */
 public class ConversationActivity extends Activity {
 
@@ -57,7 +66,37 @@ public class ConversationActivity extends Activity {
     private MsgAdapter adapter;
     private List<AppDb.Msg> messages = new ArrayList<>();
 
-    private TextView micChip;
+    // Talk mode (v0.9.5 C): Normal / Quiz / Q&A, picked with the chips
+    // at the top and remembered in Prefs (survives reopening Talk).
+    private int talkMode = Prefs.TALK_NORMAL;
+    private TextView modeTitle;
+    private TextView modeChipNormal;
+    private TextView modeChipQuiz;
+    private TextView modeChipQa;
+
+    // Quiz session state (v0.9.5 C): Riya asks one MCQ at a time from
+    // the Quiz Maker skill and marks each answer; score at the end.
+    private boolean quizAwaitingTopic = false;
+    private boolean quizAwaitingAnswer = false;
+    private List<QuizUtil.Question> quizQuestions = null;
+    private int quizIndex = 0;
+    private int quizScore = 0;
+
+    // Q&A session state (v0.9.5 C): Riya asks Questions Asker
+    // questions one by one and judges each answer with one short
+    // Gemini call (correct answer + Why line are in the prompt).
+    private boolean qaAwaitingTopic = false;
+    private boolean qaAwaitingAnswer = false;
+    private List<QaItem> qaQuestions = null;
+    private int qaIndex = 0;
+
+    /** One Questions Asker question: question + answer + Why line. */
+    private static class QaItem {
+        String question = "";
+        String answer = "";
+        String why = "";
+    }
+
     private TextView voiceChip;
     private TextView micButton;
     private EditText input;
@@ -92,6 +131,7 @@ public class ConversationActivity extends Activity {
         userDb = new UserDb(this);
         chat = db.getOrCreateSingleChat(AppDb.CHAT_CONVERSATION, "Talk",
                 Prefs.getConversationModel(this));
+        talkMode = Prefs.getTalkType(this);
         setContentView(buildUi());
 
         // v0.8.0: map a saved pre-v0.8.0 accessory into the new hat and
@@ -122,7 +162,14 @@ public class ConversationActivity extends Activity {
         });
 
         refreshTranscript();
-        refreshToggles();
+        refreshVoiceToggle();
+
+        // reopening Talk in Quiz/Q&A mode: no live session survives,
+        // so a typed message is a fresh topic (no intro spam - the
+        // chips above already show the mode; tapping one restarts it)
+        if (talkMode == Prefs.TALK_QUIZ) quizAwaitingTopic = true;
+        else if (talkMode == Prefs.TALK_QA) qaAwaitingTopic = true;
+        refreshModeHeader();
     }
 
     @Override
@@ -130,9 +177,10 @@ public class ConversationActivity extends Activity {
         super.onResume();
         if (voice != null) {
             voice.setTtsLanguage(Prefs.getTtsLocale(this));
-            // the gender may have changed in the Buddy panel / Settings
-            // while Talk sat in the back stack: re-pick the voice
-            voice.applyGenderVoice();
+            // the gender / voice settings may have changed in the Buddy
+            // panel or Settings while Talk sat in the back stack:
+            // re-apply the full voice setup (rate, picked voice, pitch)
+            voice.applyVoiceSettings();
         }
     }
 
@@ -163,7 +211,11 @@ public class ConversationActivity extends Activity {
 
     private View buildUi() {
         LinearLayout root = Ui.column(this);
-        root.addView(Ui.topBar(this, "Talk"));
+        LinearLayout topBar = Ui.topBar(this, "Talk");
+        root.addView(topBar);
+        // the title is the top bar's second child (back arrow first) -
+        // the Talk mode (Quiz / Q&A) is shown here, next to "Talk"
+        modeTitle = (TextView) topBar.getChildAt(1);
 
         // compact header: the pet fills the short header instead of leaving
         // a large empty sky area below him - the freed space goes to chatting
@@ -179,6 +231,40 @@ public class ConversationActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         root.addView(status, Ui.matchWrap());
+
+        // Talk mode picker (v0.9.5 C): Normal / Quiz / Q&A. Tapping
+        // the already-selected mode starts a fresh session of it
+        // (asks for a topic again); tapping another mode switches.
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER);
+        modeRow.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 4));
+        modeChipNormal = Ui.chip(this, "Normal", talkMode == Prefs.TALK_NORMAL);
+        modeChipNormal.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setTalkMode(Prefs.TALK_NORMAL);
+            }
+        });
+        modeRow.addView(modeChipNormal, chipLp());
+        modeChipQuiz = Ui.chip(this, "Quiz", talkMode == Prefs.TALK_QUIZ);
+        modeChipQuiz.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setTalkMode(Prefs.TALK_QUIZ);
+            }
+        });
+        modeRow.addView(modeChipQuiz, chipLp());
+        modeChipQa = Ui.chip(this, "Q&A", talkMode == Prefs.TALK_QA);
+        modeChipQa.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setTalkMode(Prefs.TALK_QA);
+            }
+        });
+        modeRow.addView(modeChipQa, chipLp());
+        root.addView(modeRow, Ui.matchWrap());
+        refreshModeHeader();
 
         adapter = new MsgAdapter();
         list = new ListView(this);
@@ -210,26 +296,14 @@ public class ConversationActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(listEmpty, Ui.matchWrap());
 
-        // toggles row
+        // voice toggle row: the Mic button below is the only mic
+        // control, so this row holds just the Voice chip (v0.9.4: the
+        // Mic chip is gone - it was a second gate that could silently
+        // veto the Mic button, so tapping Mic did nothing but toast)
         LinearLayout toggles = new LinearLayout(this);
         toggles.setOrientation(LinearLayout.HORIZONTAL);
         toggles.setGravity(Gravity.CENTER);
         toggles.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        micChip = Ui.chip(this, "Mic ON", true);
-        micChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Prefs.setConvMicOn(ConversationActivity.this,
-                        !Prefs.isConvMicOn(ConversationActivity.this));
-                if (!Prefs.isConvMicOn(ConversationActivity.this)) {
-                    // Mic OFF stops any in-flight listening; turning it
-                    // back on does not start listening by itself -
-                    // tap the Mic button for that
-                    stopMic();
-                }
-                refreshToggles();
-            }
-        });
         voiceChip = Ui.chip(this, "Voice ON", true);
         voiceChip.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -240,10 +314,9 @@ public class ConversationActivity extends Activity {
                     voice.stopTts();
                     pet.setSpeaking(false);
                 }
-                refreshToggles();
+                refreshVoiceToggle();
             }
         });
-        toggles.addView(micChip, chipLp());
         toggles.addView(voiceChip, chipLp());
         root.addView(toggles, Ui.matchWrap());
 
@@ -371,8 +444,7 @@ public class ConversationActivity extends Activity {
         return lp;
     }
 
-    private void refreshToggles() {
-        setChip(micChip, "Mic", Prefs.isConvMicOn(this));
+    private void refreshVoiceToggle() {
         setChip(voiceChip, "Voice", Prefs.isConvTtsOn(this));
     }
 
@@ -381,6 +453,410 @@ public class ConversationActivity extends Activity {
         chip.setTextColor(on ? Ui.ON_ACCENT : Ui.CHIP_INK);
         chip.setBackground(Ui.pill(this, on ? Ui.ACCENT : Ui.CHIP_BG,
                 on ? 0 : Ui.LINE, 14));
+    }
+
+    // ------------------------------------------------------- talk modes (v0.9.5 C)
+
+    /** Header title, mode chips and status line for the current mode. */
+    private void refreshModeHeader() {
+        if (modeTitle != null) {
+            modeTitle.setText(talkMode == Prefs.TALK_NORMAL ? "Talk"
+                    : talkMode == Prefs.TALK_QUIZ ? "Talk \u2022 Quiz" : "Talk \u2022 Q&A");
+        }
+        setModeChip(modeChipNormal, "Normal", talkMode == Prefs.TALK_NORMAL);
+        setModeChip(modeChipQuiz, "Quiz", talkMode == Prefs.TALK_QUIZ);
+        setModeChip(modeChipQa, "Q&A", talkMode == Prefs.TALK_QA);
+        if (status != null && !busy) status.setText(modeStatusText());
+    }
+
+    private String modeStatusText() {
+        if (talkMode == Prefs.TALK_QUIZ) {
+            if (quizAwaitingTopic) return "Quiz mode - type or say a topic to start";
+            if (quizAwaitingAnswer) return "Quiz mode - answer A, B, C or D";
+            return idleStatusText();
+        }
+        if (talkMode == Prefs.TALK_QA) {
+            if (qaAwaitingTopic) return "Q&A mode - type or say a topic to start";
+            if (qaAwaitingAnswer) return "Q&A mode - answer in your own words";
+            return idleStatusText();
+        }
+        return idleStatusText();
+    }
+
+    private void setModeChip(TextView chip, String label, boolean selected) {
+        if (chip == null) return;
+        chip.setText(label);
+        chip.setTextColor(selected ? Ui.ON_ACCENT : Ui.CHIP_INK);
+        chip.setBackground(Ui.pill(this, selected ? Ui.ACCENT : Ui.CHIP_BG,
+                selected ? 0 : Ui.LINE, 14));
+    }
+
+    /** Drops any live Quiz/Q&A session (switching mode abandons it). */
+    private void resetModeState() {
+        quizAwaitingTopic = false;
+        quizAwaitingAnswer = false;
+        quizQuestions = null;
+        quizIndex = 0;
+        quizScore = 0;
+        qaAwaitingTopic = false;
+        qaAwaitingAnswer = false;
+        qaQuestions = null;
+        qaIndex = 0;
+    }
+
+    /**
+     * Switches mode (persisted in Prefs). Tapping the already-selected
+     * Quiz/Q&A chip starts a fresh session of that mode - Riya asks
+     * for a topic again. Switching to Normal just resumes free chat.
+     */
+    private void setTalkMode(int mode) {
+        talkMode = mode;
+        Prefs.setTalkType(this, mode);
+        resetModeState();
+        refreshModeHeader();
+        if (mode == Prefs.TALK_QUIZ) {
+            quizAwaitingTopic = true;
+            refreshModeHeader();
+            postAiMessage("Quiz mode! \uD83C\uDFAF Which topic should I quiz you on? "
+                    + "Type it below or tap Mic and say it.");
+        } else if (mode == Prefs.TALK_QA) {
+            qaAwaitingTopic = true;
+            refreshModeHeader();
+            postAiMessage("Q&A mode! \u2753 Which topic should I ask you about? "
+                    + "Type it below or tap Mic and say it - I'll ask one question "
+                    + "at a time and tell you how you did.");
+        }
+    }
+
+    /** Saves an AI message to the Talk transcript and speaks it (when TTS is on). */
+    private void postAiMessage(String text) {
+        db.addMessage(chat.id, AppDb.ROLE_AI, text, "text");
+        refreshTranscript();
+        if (Prefs.isConvTtsOn(this) && voice != null) voice.speak(text, "conv");
+    }
+
+    /** A typed/spoken message while in Quiz or Q&A mode: topic or answer. */
+    private void handleModeMessage(String text) {
+        if (text == null || text.isEmpty()) {
+            Ui.toast(this, "Type or say your answer");
+            return;
+        }
+        if (talkMode == Prefs.TALK_QUIZ) {
+            if (quizAwaitingTopic) startQuizGeneration(text);
+            else if (quizAwaitingAnswer) gradeQuizAnswer(text);
+        } else if (talkMode == Prefs.TALK_QA) {
+            if (qaAwaitingTopic) startQaGeneration(text);
+            else if (qaAwaitingAnswer) judgeQaAnswer(text);
+        }
+    }
+
+    /** Asks Gemini (Quiz Maker skill) for 5 MCQs on the topic. */
+    private void startQuizGeneration(final String topic) {
+        if (busy) return;
+        if (!Prefs.hasApiKey(this)) {
+            Ui.toast(this, "Add your Gemini API key in Settings first");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        busy = true;
+        status.setText(Prefs.getBuddyName(this) + " is making your quiz...");
+        AppDb.Skill skill = db.getSkillByName(Skills.NAME_QUIZ_MAKER);
+        String system = skill == null
+                ? Skills.quizMakerPrompt()
+                : Skills.effectivePrompt(this, db, skill);
+        GeminiClient.generateSimple(Prefs.getApiKey(this),
+                Prefs.getConversationModel(this), system,
+                "Create a quiz of 5 questions on: " + topic, true,
+                new GeminiClient.Callback() {
+                    @Override
+                    public void onOk(String reply) {
+                        busy = false;
+                        if (destroyed) return;
+                        // the user may have left Quiz mode while Gemini worked
+                        if (talkMode != Prefs.TALK_QUIZ || !quizAwaitingTopic) {
+                            status.setText(modeStatusText());
+                            return;
+                        }
+                        List<QuizUtil.Question> qs = QuizUtil.parseQuiz(reply);
+                        if (qs == null || qs.isEmpty()) {
+                            status.setText(modeStatusText());
+                            postAiMessage("I couldn't make a quiz on \"" + topic
+                                    + "\" - try another topic.");
+                            return;
+                        }
+                        quizQuestions = qs;
+                        quizIndex = 0;
+                        quizScore = 0;
+                        quizAwaitingTopic = false;
+                        quizAwaitingAnswer = true;
+                        askQuizQuestion();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        busy = false;
+                        if (destroyed) return;
+                        status.setText(modeStatusText());
+                        Ui.showErrorDialog(ConversationActivity.this, "Gemini error", message);
+                    }
+                });
+    }
+
+    /** Asks the next quiz question as a normal Talk message (typed + spoken). */
+    private void askQuizQuestion() {
+        if (quizQuestions == null || quizIndex < 0 || quizIndex >= quizQuestions.size()) {
+            finishQuiz();
+            return;
+        }
+        QuizUtil.Question q = quizQuestions.get(quizIndex);
+        StringBuilder b = new StringBuilder();
+        b.append("Q").append(quizIndex + 1).append("/").append(quizQuestions.size())
+                .append(": ").append(q.question);
+        char letter = 'A';
+        for (int k = 0; k < 4; k++) {
+            b.append("\n").append(letter).append(") ").append(q.options[k]);
+            letter++;
+        }
+        postAiMessage(b.toString());
+        refreshModeHeader();
+    }
+
+    /** Marks one quiz answer (right/wrong + explanation), then moves on. */
+    private void gradeQuizAnswer(String text) {
+        if (quizQuestions == null || quizIndex < 0 || quizIndex >= quizQuestions.size()) {
+            finishQuiz();
+            return;
+        }
+        QuizUtil.Question q = quizQuestions.get(quizIndex);
+        int picked = parseAnswerLetter(text, q);
+        if (picked < 0) {
+            postAiMessage("Please answer with A, B, C or D - or type the full answer.");
+            refreshModeHeader();
+            return;
+        }
+        boolean correct = picked == q.correctIndex;
+        if (correct) quizScore++;
+        StringBuilder b = new StringBuilder();
+        if (correct) {
+            b.append("\u2705 Correct! ");
+        } else {
+            b.append("\u274C Not quite - the right answer is ")
+                    .append((char) ('A' + q.correctIndex)).append(") ")
+                    .append(q.options[q.correctIndex]).append(". ");
+        }
+        if (q.explanation != null && !q.explanation.trim().isEmpty()) {
+            b.append(q.explanation.trim());
+        }
+        postAiMessage(b.toString());
+        quizIndex++;
+        if (quizIndex < quizQuestions.size()) {
+            askQuizQuestion();
+        } else {
+            finishQuiz();
+        }
+    }
+
+    /** A/B/C/D (also "a)", "B."), or the full option text - else -1. */
+    private static int parseAnswerLetter(String text, QuizUtil.Question q) {
+        if (text == null) return -1;
+        String t = text.trim();
+        if (t.isEmpty()) return -1;
+        char c = Character.toUpperCase(t.charAt(0));
+        if (c >= 'A' && c <= 'D') {
+            // a bare letter, or a letter followed by ")" / "." / space / ":"
+            if (t.length() == 1) return c - 'A';
+            char second = t.charAt(1);
+            if (second == ')' || second == '.' || second == ' ' || second == ':') {
+                return c - 'A';
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            if (q.options[k] != null && !q.options[k].trim().isEmpty()
+                    && t.equalsIgnoreCase(q.options[k].trim())) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    private void finishQuiz() {
+        int total = quizQuestions == null ? 0 : quizQuestions.size();
+        quizAwaitingAnswer = false;
+        quizQuestions = null;
+        quizIndex = 0;
+        String msg = "\uD83C\uDFC1 Quiz over! Your score: " + quizScore + "/" + total + ". "
+                + (total > 0 && quizScore == total ? "Perfect - well done! "
+                : total > 0 && quizScore * 2 >= total ? "Good work - keep practising! "
+                : "Keep practising - tap Quiz to try again!");
+        postAiMessage(msg);
+        quizScore = 0;
+        refreshModeHeader();
+    }
+
+    /** Asks Gemini (Questions Asker skill) for 5 questions on the topic. */
+    private void startQaGeneration(final String topic) {
+        if (busy) return;
+        if (!Prefs.hasApiKey(this)) {
+            Ui.toast(this, "Add your Gemini API key in Settings first");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        busy = true;
+        status.setText(Prefs.getBuddyName(this) + " is thinking of questions...");
+        AppDb.Skill skill = db.getSkillByName(Skills.NAME_ASKER);
+        String system = skill == null
+                ? Skills.askerPrompt()
+                : Skills.effectivePrompt(this, db, skill);
+        GeminiClient.generateSimple(Prefs.getApiKey(this),
+                Prefs.getConversationModel(this), system,
+                "Ask me 5 questions, one by one, on: " + topic, false,
+                new GeminiClient.Callback() {
+                    @Override
+                    public void onOk(String reply) {
+                        busy = false;
+                        if (destroyed) return;
+                        // the user may have left Q&A mode while Gemini worked
+                        if (talkMode != Prefs.TALK_QA || !qaAwaitingTopic) {
+                            status.setText(modeStatusText());
+                            return;
+                        }
+                        List<QaItem> qs = parseQaQuestions(reply);
+                        if (qs == null || qs.isEmpty()) {
+                            status.setText(modeStatusText());
+                            postAiMessage("I couldn't think of questions on \"" + topic
+                                    + "\" - try another topic.");
+                            return;
+                        }
+                        qaQuestions = qs;
+                        qaIndex = 0;
+                        qaAwaitingTopic = false;
+                        qaAwaitingAnswer = true;
+                        askQaQuestion();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        busy = false;
+                        if (destroyed) return;
+                        status.setText(modeStatusText());
+                        Ui.showErrorDialog(ConversationActivity.this, "Gemini error", message);
+                    }
+                });
+    }
+
+    /** Asks the next Q&A question as a normal Talk message (typed + spoken). */
+    private void askQaQuestion() {
+        if (qaQuestions == null || qaIndex < 0 || qaIndex >= qaQuestions.size()) {
+            finishQa();
+            return;
+        }
+        QaItem q = qaQuestions.get(qaIndex);
+        postAiMessage("Q" + (qaIndex + 1) + "/" + qaQuestions.size() + ": " + q.question);
+        refreshModeHeader();
+    }
+
+    /**
+     * Judges one Q&A answer with a short Gemini call (correct answer +
+     * Why line in the prompt, 1-2 sentences back), then moves on. If
+     * judging fails, the stored correct answer is the feedback instead.
+     */
+    private void judgeQaAnswer(final String answer) {
+        if (qaQuestions == null || qaIndex < 0 || qaIndex >= qaQuestions.size()) {
+            finishQa();
+            return;
+        }
+        if (busy) return;
+        final QaItem q = qaQuestions.get(qaIndex);
+        busy = true;
+        status.setText(Prefs.getBuddyName(this) + " is checking your answer...");
+        String system = "You are " + Prefs.getBuddyName(this)
+                + ", a friendly study buddy. The student just answered a study question. "
+                + "Correct answer: " + q.answer
+                + (q.why == null || q.why.isEmpty() ? "" : " Why: " + q.why)
+                + " Reply in 1-2 short sentences in the student's language "
+                + "(Hindi, English or Hinglish): say whether their answer was right, "
+                + "wrong or partly right, and correct it briefly if needed. "
+                + "No new question, no quiz - just the feedback.";
+        GeminiClient.generateSimple(Prefs.getApiKey(this),
+                Prefs.getConversationModel(this), system,
+                "My answer: " + answer, false,
+                new GeminiClient.Callback() {
+                    @Override
+                    public void onOk(String reply) {
+                        busy = false;
+                        if (destroyed) return;
+                        if (talkMode != Prefs.TALK_QA || !qaAwaitingAnswer) {
+                            status.setText(modeStatusText());
+                            return;
+                        }
+                        postAiMessage(reply == null || reply.trim().isEmpty()
+                                ? "The correct answer is: " + q.answer : reply.trim());
+                        advanceQa();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        busy = false;
+                        if (destroyed) return;
+                        if (talkMode != Prefs.TALK_QA || !qaAwaitingAnswer) {
+                            status.setText(modeStatusText());
+                            return;
+                        }
+                        postAiMessage("I couldn't check that just now - the correct answer is: "
+                                + q.answer
+                                + (q.why == null || q.why.isEmpty() ? "" : " (" + q.why + ")"));
+                        advanceQa();
+                    }
+                });
+    }
+
+    private void advanceQa() {
+        qaIndex++;
+        if (qaQuestions != null && qaIndex < qaQuestions.size()) {
+            askQaQuestion();
+        } else {
+            finishQa();
+        }
+    }
+
+    private void finishQa() {
+        qaAwaitingAnswer = false;
+        qaQuestions = null;
+        qaIndex = 0;
+        postAiMessage("That's all the questions! \uD83C\uDF89 Tap Q&A to practise another topic.");
+        refreshModeHeader();
+    }
+
+    /** Parses the Questions Asker format: "1. question" / "Answer: ..." / "Why: ...". */
+    private static List<QaItem> parseQaQuestions(String raw) {
+        List<QaItem> out = new ArrayList<>();
+        if (raw == null) return out;
+        java.util.regex.Pattern num =
+                java.util.regex.Pattern.compile("^(?:Q)?\\d+[.)]\\s*(.*)$");
+        QaItem cur = null;
+        for (String line : raw.split("\n")) {
+            String l = line.trim();
+            if (l.isEmpty()) continue;
+            java.util.regex.Matcher m = num.matcher(l);
+            if (m.matches()) {
+                cur = new QaItem();
+                cur.question = m.group(1).trim();
+                out.add(cur);
+            } else if (cur != null && l.regionMatches(true, 0, "Answer:", 0, 7)) {
+                cur.answer = l.substring(7).trim();
+            } else if (cur != null && l.regionMatches(true, 0, "Why:", 0, 4)) {
+                cur.why = l.substring(4).trim();
+            } else if (cur != null && cur.answer.isEmpty() && cur.why.isEmpty()) {
+                cur.question = cur.question + " " + l; // wrapped question line
+            }
+        }
+        // drop entries with no question text
+        for (int i = out.size() - 1; i >= 0; i--) {
+            if (out.get(i).question == null || out.get(i).question.trim().isEmpty()) {
+                out.remove(i);
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------- transcript
@@ -593,8 +1069,19 @@ public class ConversationActivity extends Activity {
             userText = "Attached " + attachCount + " file(s).";
         }
         db.addMessage(chat.id, AppDb.ROLE_USER, userText, "text");
+        // v0.9.5 workstream B: a Talk message counts today towards the study streak
+        Stats.recordStudyDay(this);
         input.setText("");
         refreshTranscript();
+
+        // v0.9.5 C: in Quiz/Q&A mode the message is an answer (or a
+        // topic), handled by the mode state machine - it never reaches
+        // the Tutor prompt or the attachment/Gemini path below
+        if (talkMode != Prefs.TALK_NORMAL) {
+            clearAttachments();
+            handleModeMessage(text);
+            return;
+        }
 
         busy = true;
         status.setText(Prefs.getBuddyName(this) + " is thinking...");
@@ -694,10 +1181,10 @@ public class ConversationActivity extends Activity {
     // -------------------------------------------------------------------- mic
 
     private void onMicClicked() {
-        if (!Prefs.isConvMicOn(this)) {
-            Ui.toast(this, "Mic is OFF - tap the Mic chip to turn it on");
-            return;
-        }
+        // the Mic button is the only mic control: no chip or Settings
+        // gate can veto it (v0.9.4 - the old isConvMicOn check meant a
+        // Mic chip / Settings row left OFF made this button do nothing
+        // but show a toast, so the phone "did not hear" the user)
         if (voice == null) return;
         if (voice.isListening()) {
             // a pass is live: tapping Mic stops it
@@ -747,10 +1234,19 @@ public class ConversationActivity extends Activity {
                         if (generation != listenGeneration || destroyed) return;
                         // pass over: mic back to idle
                         micButton.setText("Mic");
-                        status.setText(idleStatusText());
-                        // NOMATCH is just "didn't hear anything" - the
-                        // status line already says to tap Mic again
-                        if (!"NOMATCH".equals(message)) {
+                        // NOMATCH / TIMEOUT used to reset silently, so a
+                        // pass that died before the user spoke looked
+                        // exactly like a working mic that heard nothing:
+                        // say what happened, so the user knows to tap Mic
+                        // and speak right away
+                        if ("TIMEOUT".equals(message)) {
+                            status.setText("Didn't hear you - tap Mic and speak right away");
+                            Ui.toast(ConversationActivity.this,
+                                    "Didn't hear anything - tap Mic and speak");
+                        } else if ("NOMATCH".equals(message)) {
+                            status.setText("Couldn't make out the words - tap Mic and try again");
+                        } else {
+                            status.setText(idleStatusText());
                             Ui.toast(ConversationActivity.this, message);
                         }
                     }

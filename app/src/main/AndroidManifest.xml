@@ -107,6 +107,48 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".RemindersActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Reminders"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ReviewActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Revision"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".StatsActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="My Stats"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".DoubtsActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="My Doubts"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".FlashcardsActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Flashcards"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".PomodoroActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Pomodoro Timer"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".WebAppActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
             android:exported="false"

@@ -52,13 +52,16 @@ public final class Skills {
     /**
      * Quiz Maker: the model must return ONLY a JSON array of questions.
      * The demo JSON below shows the exact schema the app parses. The quiz
-     * is READ in the reader (each answer hides behind a "Show answer"
-     * tap), so every explanation should teach something.
+     * is PLAYED in the reader one question at a time (tap an answer,
+     * the explanation is revealed, then Next), so every explanation
+     * should teach something.
      */
     public static String quizMakerPrompt() {
         return "You are Golu's Quiz Maker. Create multiple-choice quiz questions for a student. "
-                + "The student will READ your quiz in a reader - each question shows its four "
-                + "options, and the answer is revealed only when they tap \"Show answer\".\n"
+                + "The student will PLAY your quiz in a reader - one question at a "
+                + "time: they tap an answer, then the explanation is revealed, then "
+                + "they move to the next question. They can also send any question "
+                + "to Golu Tutor as a doubt, to get it explained in detail.\n"
                 + "Follow these rules strictly:\n"
                 + "1. Reply with ONLY a JSON array - no markdown, no code fences, no extra text.\n"
                 + "2. Each question has exactly these fields: question, options (array of 4 strings), "
@@ -158,8 +161,12 @@ public final class Skills {
      * Web App Maker: the model must return ONE complete, self-contained HTML
      * file - a playable learning game or app - and call
      * window.Golu.sendResult(jsonString) exactly once when the user reaches
-     * the activity's end trigger, so the result flows back to Golu. There is
-     * no fixed result schema: the model chooses the fields.
+     * the activity's end trigger, so the result flows back to Golu. The
+     * result is a generic, extensible JSON object: the known score fields
+     * below, a per-question breakdown, and an open-ended "data" object for
+     * anything else the app knows - Golu forwards the WHOLE payload
+     * verbatim to the AI for feedback, so the model should include
+     * everything useful rather than trimming it to a fixed list of fields.
      */
     public static String webAppMakerPrompt() {
         return "You are Golu's Web App Maker. Build small, fun, fully playable "
@@ -184,11 +191,27 @@ public final class Skills {
                 + "the last level, or the lesson-complete screen), send the result back "
                 + "to Golu with exactly this JavaScript call, once only:\n"
                 + "window.Golu.sendResult(JSON.stringify({score: 8, total: 10, "
-                + "correct: 8, wrong: 2}));\n"
-                + "You choose the fields - send whatever best describes how the user "
-                + "did (score, total, correct/wrong counts, the answers they gave, "
-                + "time taken, level reached, words learned - any JSON object). Call "
-                + "it exactly ONCE, only when the activity is finished, never before.\n"
+                + "correct: 8, wrong: 2, accuracy: 80, timeSeconds: 95, "
+                + "questions: [{question: \"What is 2 + 3?\", yourAnswer: \"6\", "
+                + "correctAnswer: \"5\", topic: \"Maths\", correct: false}], "
+                + "data: {}}));\n"
+                + "The result is a GENERIC, extensible JSON object - it is NOT "
+                + "limited to the fields in that example. Always include the "
+                + "score fields when they apply (score, total, correct, wrong, "
+                + "accuracy, time taken), and for a quiz or question activity "
+                + "always include a \"questions\" array with one entry per "
+                + "question: the question text, the user's answer (\"yourAnswer\"), "
+                + "the correct answer (\"correctAnswer\"), and the topic or "
+                + "sub-topic when you know it (\"topic\"), plus whether it was "
+                + "correct. Then put ANY other relevant detail in the open-ended "
+                + "\"data\" object - topic-wise scores, time per question, level "
+                + "reached, words learned, game state, streaks, custom fields, "
+                + "whatever the app has. Golu forwards the WHOLE result, exactly "
+                + "as sent, to the AI for feedback, so include everything useful "
+                + "and never trim detail away to fit a fixed list of fields. "
+                + "Call it exactly ONCE, only when the activity is finished, "
+                + "never before, and never call it for an app with no result "
+                + "(an app the user only opens or reads does not send a result).\n"
                 + "6. Put a short <title> in the HTML (the name of the app).\n"
                 + "Now build the web app the user asked for.";
     }
@@ -351,21 +374,32 @@ public final class Skills {
     // with the one helper below, so the two never drift apart - same
     // pattern as the [MEMORY:] markers above.
 
-    /** One reminder: when it fires (epoch millis, Asia/Kolkata wall time) and what to say. */
+    /**
+     * One reminder: when it fires (epoch millis, Asia/Kolkata wall time),
+     * what to say, and whether it is switched on. A switched-off reminder
+     * keeps its stored row but has no alarm (v0.9.4: the Reminders screen
+     * toggles this). Old stored rows without "on" read as enabled.
+     */
     public static final class Reminder {
         /** Id assigned when the reminder is stored (Prefs); 0 = not stored yet. */
         public final int id;
         public final long triggerMillis;
         public final String text;
+        public final boolean enabled;
 
         public Reminder(long triggerMillis, String text) {
-            this(0, triggerMillis, text);
+            this(0, triggerMillis, text, true);
         }
 
         public Reminder(int id, long triggerMillis, String text) {
+            this(id, triggerMillis, text, true);
+        }
+
+        public Reminder(int id, long triggerMillis, String text, boolean enabled) {
             this.id = id;
             this.triggerMillis = triggerMillis;
             this.text = text;
+            this.enabled = enabled;
         }
     }
 
@@ -477,7 +511,11 @@ public final class Skills {
 
     /**
      * Same, for a chat with several skills: every skill prompt is included
-     * as its own section so Gemini follows all of them.
+     * as its own labelled section, in picked order, with an explicit
+     * priority rule (earlier skill wins on content) and a format rule
+     * (the strictest output format wins for the whole reply, each
+     * skill's output in its own delimited block). Single-skill chats
+     * are unchanged: the skill prompt is used exactly as stored.
      */
     public static String effectivePrompt(Context c, AppDb db, java.util.List<AppDb.Skill> skills) {
         String base;
@@ -486,14 +524,51 @@ public final class Skills {
         } else if (skills.size() == 1) {
             base = skills.get(0) == null ? defaultPrompt() : skills.get(0).prompt;
         } else {
+            // Multi-skill: every selected skill gets its own clearly
+            // labelled section, in the order the user picked them, with
+            // explicit priority and format rules - so the model produces
+            // ONE coherent reply instead of mixing the skills' formats.
+            // Priority: Skill 1 outranks Skill 2, Skill 2 outranks Skill 3,
+            // and so on; when two skills disagree about CONTENT, the
+            // earlier skill wins. When they disagree about OUTPUT FORMAT,
+            // the STRICTEST format wins for the whole reply: a JSON-only
+            // skill beats an HTML-only skill, which beats numbered Q&A,
+            // which beats plain text (Notes Maker). Each skill's output
+            // still goes in its own clearly delimited block, labelled
+            // with that skill's name - but a block must obey the winning
+            // format: when JSON-only wins, the whole reply is valid JSON
+            // only (no headings, no markers, no text outside the JSON)
+            // and each skill's output is a JSON value inside it; when
+            // plain text wins, use "=== <Skill name> ===" headings
+            // between the blocks. The word "ONLY" inside one skill's
+            // instructions means that skill's own block follows only
+            // that skill's format - it does not cancel the other skills.
+            // [MEMORY:]/[REMINDER:] markers are never used when any
+            // skill demands a strict output format (see strictOutput
+            // below), exactly as for a single creator skill.
             StringBuilder b = new StringBuilder();
             b.append("You are Golu, a friendly study buddy. Follow ALL of these "
-                    + "skill instructions together; when they conflict, the first one wins.\n");
+                    + "skill instructions together, in the order below. "
+                    + "Each skill has its own labelled section - do one skill at "
+                    + "a time, in order, and give ONE coherent reply.\n"
+                    + "PRIORITY: if two skills disagree about content, the "
+                    + "earlier skill (Skill 1 before Skill 2) wins. If they "
+                    + "disagree about output format, the STRICTEST format wins "
+                    + "for the whole reply: JSON-only beats HTML-only, HTML-only "
+                    + "beats numbered questions-and-answers, numbered Q&A beats "
+                    + "plain text. Put each skill's output in its own clearly "
+                    + "delimited block labelled with that skill's name, and make "
+                    + "every block obey the winning format (when JSON-only wins, "
+                    + "the whole reply is valid JSON only, with no headings or "
+                    + "extra text outside it).\n");
             for (int i = 0; i < skills.size(); i++) {
                 AppDb.Skill s = skills.get(i);
                 if (s == null) continue;
-                b.append("\n--- Skill ").append(i + 1).append(": ").append(s.name).append(" ---\n");
+                b.append("\n=== Skill ").append(i + 1).append(": ").append(s.name)
+                        .append(" ===\n");
+                b.append("--- Begin instructions for \"").append(s.name).append("\" ---\n");
                 b.append(s.prompt).append('\n');
+                b.append("--- End instructions for \"").append(s.name).append("\" ---\n");
             }
             base = b.toString();
         }

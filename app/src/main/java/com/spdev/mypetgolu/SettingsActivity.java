@@ -2,33 +2,32 @@ package com.spdev.mypetgolu;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.TimePickerDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.TimePicker;
 
 import java.io.File;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Settings: API key, models, voice languages, Talk toggles, web app
- * result sharing, study reminder, backup & restore and data wipe.
- * All rows rebuild on resume.
+ * Settings: API key, models, voice languages, Talk voice toggle, web app
+ * result sharing, reminders (opens the Reminders screen), backup &
+ * restore and data wipe. All rows rebuild on resume.
  */
 public class SettingsActivity extends Activity {
 
@@ -165,8 +164,12 @@ public class SettingsActivity extends Activity {
                             return;
                         }
                         String msg = "Restore complete: " + s.message + ".\n\n"
-                                + "The app will now restart. After it restarts, "
-                                + "enter your Gemini API key in Settings.";
+                                + "The app will now restart."
+                                + (Prefs.hasApiKey(SettingsActivity.this)
+                                        ? " Your Gemini API key was restored from the "
+                                        + "backup, so chats work straight away."
+                                        : " No API key was in this backup - enter your "
+                                        + "Gemini API key in Settings after the restart.");
                         new AlertDialog.Builder(SettingsActivity.this)
                                 .setTitle("Restore complete")
                                 .setMessage(msg)
@@ -208,6 +211,30 @@ public class SettingsActivity extends Activity {
         });
         body.addView(withBottomMargin(enterKeyBtn));
         body.addView(note("Your key stays on this device only. Get one at Google AI Studio."));
+
+        // ---------------------------------------------------------------- API keys
+        body.addView(Ui.section(this, "API Keys"));
+        final List<Prefs.ApiKey> keys = Prefs.getApiKeys(this);
+        final String defId = Prefs.getDefaultApiKeyId(this);
+        if (keys.isEmpty()) {
+            body.addView(note("No API key yet - add one below."));
+        } else {
+            for (final Prefs.ApiKey k : keys) {
+                body.addView(apiKeyRow(k, k.id.equals(defId), keys.size()));
+            }
+        }
+        TextView addKeyBtn = Ui.button(this, "+ Add API key", Ui.GREEN);
+        addKeyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onAddApiKey();
+            }
+        });
+        body.addView(withBottomMargin(addKeyBtn));
+        body.addView(note("Tap a key to make it the default. Each chat can pick its "
+                + "own key - tap the API chip at the top of a chat. Talk and the "
+                + "helpers always use the default key. Keys are included in "
+                + "backups - keep backup files private."));
 
         // ---------------------------------------------------------------- models
         body.addView(Ui.section(this, "Models"));
@@ -282,9 +309,31 @@ public class SettingsActivity extends Activity {
                         pickNightMode();
                     }
                 }));
+        body.addView(row("Accent colour", Prefs.ACCENT_NAMES[Prefs.getAccentIndex(this)],
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickAccent();
+                    }
+                }));
         body.addView(note("Dark uses warm dark colours. System follows your phone's "
                 + "dark mode. This screen changes at once; other screens change "
-                + "the next time you open them."));
+                + "the next time you open them. The accent colour tints buttons "
+                + "and chips in both light and dark mode."));
+
+        // ------------------------------------------------------------ home banner (v0.9.5 C)
+        body.addView(Ui.section(this, "Home banner"));
+        body.addView(row("Home banner",
+                Prefs.getBannerEmoji(this) + " " + Prefs.getBannerText(this),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        editBanner();
+                    }
+                }));
+        body.addView(note("The banner shown on Home, above "
+                + Prefs.getBuddyName(this) + ". Tap it to change the text, "
+                + "the emoji and the colour."));
 
         // ----------------------------------------------------------------- voice
         body.addView(Ui.section(this, "Voice"));
@@ -303,26 +352,36 @@ public class SettingsActivity extends Activity {
         body.addView(row("Buddy voice", buddyVoiceLabel(), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Ui.showText(SettingsActivity.this, "Buddy voice",
-                        buddyVoiceInfo());
+                pickVoice();
             }
         }));
-        body.addView(note("A girl buddy speaks with a female voice when your "
-                + "phone has one (Hindi first, English next), otherwise with "
-                + "a slightly higher pitch. A boy buddy uses the default "
-                + "voice. The voice is picked again whenever the look "
-                + "changes, so switching Boy/Girl in the Buddy panel on "
-                + "Home takes effect the next time you open Talk."));
-
-        // ------------------------------------------------------------------ talk
-        body.addView(Ui.section(this, "Talk"));
-        body.addView(row("Mic", onOff(Prefs.isConvMicOn(this)), new View.OnClickListener() {
+        body.addView(row("Speech speed", fmtFloat(Prefs.getTtsRate(this)) + "×",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickRate();
+                    }
+                }));
+        body.addView(row("Pitch", pitchLabel(), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Prefs.setConvMicOn(SettingsActivity.this, !Prefs.isConvMicOn(SettingsActivity.this));
-                refresh();
+                pickPitch();
             }
         }));
+        body.addView(note("Pick a voice from your phone's voices (Hindi "
+                + "first), or leave it on Auto: a girl buddy uses a female "
+                + "voice when your phone has one, otherwise a slightly "
+                + "higher pitch; a boy buddy uses the default voice. "
+                + "Speed and pitch apply in Talk from the next reply - "
+                + "the voice is picked again whenever the look changes, "
+                + "so switching Boy/Girl in the Buddy panel on Home "
+                + "takes effect the next time you open Talk."));
+
+        // ------------------------------------------------------------------ talk
+        // The Mic button in Talk is the only mic control (v0.9.4: the Mic
+        // row / chip gate is gone - it could silently veto the button),
+        // so Talk keeps just the voice-replies row here.
+        body.addView(Ui.section(this, "Talk"));
         body.addView(row("Voice replies (TTS)", onOff(Prefs.isConvTtsOn(this)), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -347,65 +406,26 @@ public class SettingsActivity extends Activity {
                 + "every result; \"Always share\" and \"Never share\" remember it. "
                 + "Your result is always saved to the Library either way."));
 
-        // -------------------------------------------------------- study reminder
-        body.addView(Ui.section(this, "Study reminder"));
-        body.addView(row("Reminder", onOff(Prefs.isReminderOn(this)), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean on = !Prefs.isReminderOn(SettingsActivity.this);
-                Prefs.setReminderOn(SettingsActivity.this, on);
-                if (on) {
-                    ReminderReceiver.schedule(SettingsActivity.this);
-                    if (!ReminderReceiver.canScheduleExact(SettingsActivity.this)) {
-                        Ui.toast(SettingsActivity.this,
-                                "Exact alarms are not allowed for Golu - the reminder "
-                                + "may arrive late. Allow it in system settings.");
+        // -------------------------------------------------------------- reminders
+        // The daily study reminder and all custom reminders live on the
+        // Reminders screen now (v0.9.4) - this row just opens it.
+        body.addView(Ui.section(this, "Reminders"));
+        body.addView(row("Reminders", Prefs.isReminderOn(this)
+                ? "Daily " + String.format(Locale.US, "%02d:%02d",
+                        Prefs.getReminderHour(this), Prefs.getReminderMinute(this))
+                        + "  •  " + Prefs.getCustomReminders(this).size() + " set"
+                : Prefs.getCustomReminders(this).size() + " set",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(SettingsActivity.this,
+                                RemindersActivity.class));
                     }
-                } else {
-                    ReminderReceiver.cancel(SettingsActivity.this);
-                }
-                refresh();
-            }
-        }));
-        String timeLabel = String.format(Locale.US, "%02d:%02d",
-                Prefs.getReminderHour(this), Prefs.getReminderMinute(this));
-        body.addView(row("Reminder time", timeLabel, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                new TimePickerDialog(SettingsActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override
-                            public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
-                                Prefs.setReminderTime(SettingsActivity.this, hourOfDay, minute);
-                                if (Prefs.isReminderOn(SettingsActivity.this)) {
-                                    ReminderReceiver.schedule(SettingsActivity.this);
-                                }
-                                refresh();
-                            }
-                        },
-                        Prefs.getReminderHour(SettingsActivity.this),
-                        Prefs.getReminderMinute(SettingsActivity.this), true).show();
-            }
-        }));
-        // exact alarms switched off in system settings: the daily reminder
-        // still fires, but only as an inexact alarm, so it may arrive late
-        if (Prefs.isReminderOn(this) && !ReminderReceiver.canScheduleExact(this)) {
-            if (Build.VERSION.SDK_INT >= 31) {
-                body.addView(row("Allow exact alarms", "Open settings",
-                        new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                Intent i = new Intent(
-                                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                                i.setData(Uri.fromParts("package", getPackageName(), null));
-                                startActivity(i);
-                            }
-                        }));
-            }
-            body.addView(note("Exact alarms are not allowed for Golu, so the daily "
-                    + "reminder may arrive late. Turn on \"Alarms & reminders\" for "
-                    + "Golu in the phone's Settings to get it on time."));
-        }
+                }));
+        body.addView(note("Daily study reminder and the reminders "
+                + Prefs.getBuddyName(this)
+                + " sets for you, with exact-alarm status, edit, delete and "
+                + "on/off for each."));
 
         // -------------------------------------------------------- backup & restore
         body.addView(Ui.section(this, "Backup & Restore"));
@@ -427,8 +447,9 @@ public class SettingsActivity extends Activity {
         });
         body.addView(withBottomMargin(restoreBtn));
         body.addView(note("Backup saves everything - chats, library, files, skills, "
-                + "memory and settings - into one ZIP file. Your Gemini API key is "
-                + "never included; after a restore, enter it again in Settings."));
+                + "memory and settings - into one ZIP file. Your Gemini API key IS "
+                + "included in the backup now, so a restore brings it back and "
+                + "chats work without re-entering it. Keep the backup file private."));
 
         // ------------------------------------------------------------------ data
         body.addView(Ui.section(this, "Data"));
@@ -457,7 +478,7 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.9.3 - your study buddy. Chats, library, files and memory "
+        body.addView(note("Golu Study Buddy 0.9.5 - your study buddy. Chats, library, files and memory "
                 + "stay on your device; only your messages and attached files go to Gemini."));
     }
 
@@ -474,6 +495,101 @@ public class SettingsActivity extends Activity {
                         refresh();
                     }
                 });
+    }
+
+    /** Add a key: label first, then the key itself (password-style input). */
+    private void onAddApiKey() {
+        Ui.input(this, "Add API key", "Label, e.g. Main key", "", new Ui.InputCallback() {
+            @Override
+            public void onInput(final String label) {
+                Ui.passwordInput(SettingsActivity.this, "Add API key",
+                        "Paste your Gemini API key", "", new Ui.InputCallback() {
+                            @Override
+                            public void onInput(String keyText) {
+                                if (keyText == null || keyText.isEmpty()) {
+                                    Ui.toast(SettingsActivity.this, "No key entered");
+                                    return;
+                                }
+                                Prefs.ApiKey added = Prefs.addApiKey(
+                                        SettingsActivity.this, label, keyText);
+                                if (added == null) {
+                                    Ui.toast(SettingsActivity.this, "No key entered");
+                                    return;
+                                }
+                                Ui.toast(SettingsActivity.this,
+                                        "Key saved: " + added.label);
+                                refresh();
+                            }
+                        });
+            }
+        });
+    }
+
+    /**
+     * One key row: label + masked key. Tap the row to make it the
+     * default; the red x removes it (the first remaining key becomes
+     * the default when the default is removed).
+     */
+    private LinearLayout apiKeyRow(final Prefs.ApiKey key, final boolean isDefault,
+                                   final int totalCount) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(Ui.pill(this, Ui.CARD, Ui.LINE, 12));
+        r.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
+        LinearLayout.LayoutParams lp = Ui.matchWrap();
+        lp.bottomMargin = Ui.dp(this, 8);
+        r.setLayoutParams(lp);
+
+        TextView l = new TextView(this);
+        l.setText(key.label + (isDefault ? " (default)" : "")
+                + "  " + Prefs.maskKey(key.key));
+        l.setTextSize(14f);
+        l.setTextColor(Ui.INK);
+        r.addView(l, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (isDefault) {
+                    Ui.toast(SettingsActivity.this, "Already the default key");
+                    return;
+                }
+                Prefs.setDefaultApiKeyId(SettingsActivity.this, key.id);
+                Ui.toast(SettingsActivity.this, "Default key: " + key.label);
+                refresh();
+            }
+        });
+
+        TextView x = new TextView(this);
+        x.setText("✕");
+        x.setTextSize(16f);
+        x.setTypeface(Typeface.DEFAULT_BOLD);
+        x.setTextColor(Ui.RED);
+        x.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
+        x.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String msg = "Remove the \"" + key.label + "\" key?"
+                        + (isDefault && totalCount > 1
+                                ? " The first remaining key becomes the default."
+                                : "")
+                        + (totalCount <= 1
+                                ? " This is your only key - chats will stop working until you add one."
+                                : "");
+                Ui.confirm(SettingsActivity.this, "Remove key?", msg,
+                        new Ui.ConfirmCallback() {
+                            @Override
+                            public void onYes() {
+                                Prefs.removeApiKey(SettingsActivity.this, key.id);
+                                Ui.toast(SettingsActivity.this, "Key removed");
+                                refresh();
+                            }
+                        });
+            }
+        });
+        r.addView(x, Ui.wrapWrap());
+        return r;
     }
 
     /** which: 0 agent, 1 conversation, 2 background */
@@ -523,6 +639,66 @@ public class SettingsActivity extends Activity {
         return "Light";
     }
 
+    /** Accent colour: Orange (the old look), Green, Blue or Purple. */
+    private void pickAccent() {
+        Ui.singleChoice(this, "Accent colour", Prefs.ACCENT_NAMES,
+                Prefs.getAccentIndex(this), new Ui.ChoiceCallback() {
+                    @Override
+                    public void onChoice(int index) {
+                        if (index == Prefs.getAccentIndex(SettingsActivity.this)) return;
+                        Prefs.setAccentIndex(SettingsActivity.this, index);
+                        Ui.toast(SettingsActivity.this,
+                                "Accent colour: " + Prefs.ACCENT_NAMES[index]);
+                        // Recreate so this screen rebuilds in the new
+                        // accent at once (same as night mode above).
+                        recreate();
+                    }
+                });
+    }
+
+    /**
+     * Home banner editor (v0.9.5 C): three short steps - text, then
+     * emoji, then colour. Each step keeps the previous answers, and
+     * Cancel at any step leaves the saved banner untouched.
+     */
+    private void editBanner() {
+        Ui.input(this, "Home banner text", "Banner text, e.g. Time to study!",
+                Prefs.getBannerText(this), new Ui.InputCallback() {
+                    @Override
+                    public void onInput(final String text) {
+                        if (text == null || text.isEmpty()) return;
+                        Ui.input(SettingsActivity.this, "Home banner emoji",
+                                "One emoji, e.g. \uD83D\uDCDa",
+                                Prefs.getBannerEmoji(SettingsActivity.this),
+                                new Ui.InputCallback() {
+                                    @Override
+                                    public void onInput(final String emoji) {
+                                        if (emoji == null || emoji.isEmpty()) return;
+                                        Ui.singleChoice(SettingsActivity.this,
+                                                "Home banner colour",
+                                                Prefs.BANNER_COLOR_NAMES,
+                                                Prefs.getBannerColorIndex(
+                                                        SettingsActivity.this),
+                                                new Ui.ChoiceCallback() {
+                                                    @Override
+                                                    public void onChoice(int index) {
+                                                        Prefs.setBannerText(
+                                                                SettingsActivity.this, text);
+                                                        Prefs.setBannerEmoji(
+                                                                SettingsActivity.this, emoji);
+                                                        Prefs.setBannerColorIndex(
+                                                                SettingsActivity.this, index);
+                                                        Ui.toast(SettingsActivity.this,
+                                                                "Banner saved - see it on Home");
+                                                        refresh();
+                                                    }
+                                                });
+                                    }
+                                });
+                    }
+                });
+    }
+
     /** Web app results: ask each time, always share, or never share. */
     private void pickShareMode() {
         Ui.singleChoice(this, "Share web app results with " + Prefs.getBuddyName(this),
@@ -561,24 +737,171 @@ public class SettingsActivity extends Activity {
         return "en".equals(lang) ? "English" : "Hindi";
     }
 
-    /** "Female (auto)" for a girl buddy, "Male (auto)" for a boy. */
+    /**
+     * The picked voice name (shortened for the row), or "Female (auto)" /
+     * "Male (auto)" when the voice is picked automatically by gender.
+     */
     private String buddyVoiceLabel() {
+        String manual = Prefs.getTtsVoiceName(this);
+        if (!manual.isEmpty()) {
+            return manual.length() > 28 ? manual.substring(0, 27) + "…" : manual;
+        }
         return Prefs.getGender(this) == 1 ? "Female (auto)" : "Male (auto)";
     }
 
-    /** What the "Buddy voice" row explains when tapped. */
-    private String buddyVoiceInfo() {
-        if (Prefs.getGender(this) == 1) {
-            return "Your buddy is a girl, so Talk uses a female voice when "
-                    + "your phone has one (a Hindi female voice first, an "
-                    + "English one next). If the phone has no female voice, "
-                    + "she speaks with the normal voice at a slightly higher "
-                    + "pitch instead. Change the look in the Buddy panel on "
-                    + "Home to switch back to a boy's voice.";
+    /** Pitch row: the picked pitch, or "Auto" when the gender pitch applies. */
+    private String pitchLabel() {
+        float p = Prefs.getTtsPitch(this);
+        return p > 0 ? fmtFloat(p) + "×" : "Auto";
+    }
+
+    /** "0.95" for 0.95f, "1" for 1.0f, "1.3" for 1.3f. */
+    private static String fmtFloat(float v) {
+        String s = String.format(Locale.US, "%.2f", v);
+        while (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    /**
+     * Voice picker: lists the phone's TTS voices (current TTS language
+     * first) with "Auto (by gender)" on top. Picking one stores the
+     * voice name; Auto clears the manual pick so the gender auto-pick
+     * runs again. Talk applies the new voice from its next reply.
+     */
+    private void pickVoice() {
+        Ui.toast(this, "Loading voices…");
+        GoluVoice.listVoices(this, Prefs.getTtsLocale(this),
+                new GoluVoice.VoiceListListener() {
+                    @Override
+                    public void onVoices(List<Voice> voices) {
+                        if (destroyed) return;
+                        showVoicePicker(voices);
+                    }
+                });
+    }
+
+    private void showVoicePicker(final List<Voice> voices) {
+        final List<String> names = new ArrayList<>();
+        for (Voice v : voices) {
+            if (v != null && v.getName() != null) names.add(v.getName());
         }
-        return "Your buddy is a boy, so Talk uses the phone's default voice. "
-                + "Switch to a girl in the Buddy panel on Home and Talk will "
-                + "use a female voice when your phone has one.";
+        String[] items = new String[names.size() + 1];
+        items[0] = "Auto (by gender)";
+        for (int i = 0; i < names.size(); i++) items[i + 1] = names.get(i);
+        int checked = 0;
+        String manual = Prefs.getTtsVoiceName(this);
+        if (!manual.isEmpty()) {
+            int idx = names.indexOf(manual);
+            if (idx >= 0) checked = idx + 1;
+        }
+        Ui.singleChoice(this, "Buddy voice", items, checked, new Ui.ChoiceCallback() {
+            @Override
+            public void onChoice(int index) {
+                if (index == 0) {
+                    Prefs.setTtsVoiceName(SettingsActivity.this, "");
+                    Ui.toast(SettingsActivity.this, "Voice: auto (by gender)");
+                } else {
+                    Prefs.setTtsVoiceName(SettingsActivity.this, names.get(index - 1));
+                    Ui.toast(SettingsActivity.this, "Voice: " + names.get(index - 1));
+                }
+                refresh();
+            }
+        });
+    }
+
+    /** Speech speed slider: 0.5-2.0, saved on OK. */
+    private void pickRate() {
+        pickSlider("Speech speed", Prefs.getTtsRate(this), new SliderCallback() {
+            @Override
+            public void onPicked(float value) {
+                Prefs.setTtsRate(SettingsActivity.this, value);
+                refresh();
+            }
+        });
+    }
+
+    /**
+     * Pitch slider: 0.5-2.0, saved on OK. Starts at the current pitch,
+     * or at the auto pitch (1.15, 1.3 for a girl) when none is picked.
+     */
+    private void pickPitch() {
+        float current = Prefs.getTtsPitch(this);
+        if (current <= 0) current = Prefs.getGender(this) == 1 ? 1.3f : 1.15f;
+        pickSlider("Pitch", current, new SliderCallback() {
+            @Override
+            public void onPicked(float value) {
+                Prefs.setTtsPitch(SettingsActivity.this, value);
+                refresh();
+            }
+        });
+    }
+
+    public interface SliderCallback {
+        void onPicked(float value);
+    }
+
+    /**
+     * SeekBar dialog for a 0.5-2.0 value in 0.05 steps. The value is
+     * only saved when OK is tapped; Cancel leaves the setting alone.
+     */
+    private void pickSlider(String title, float current, final SliderCallback cb) {
+        final int steps = 30; // (2.0 - 0.5) / 0.05
+        int start = Math.round((current - 0.5f) / 0.05f);
+        if (start < 0) start = 0;
+        if (start > steps) start = steps;
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 4));
+
+        final TextView valueTv = new TextView(this);
+        valueTv.setTextSize(18f);
+        valueTv.setTypeface(Typeface.DEFAULT_BOLD);
+        valueTv.setTextColor(Ui.INK);
+        valueTv.setGravity(Gravity.CENTER);
+        col.addView(valueTv, Ui.matchWrap());
+
+        final SeekBar bar = new SeekBar(this);
+        bar.setMax(steps);
+        bar.setProgress(start);
+        col.addView(bar, Ui.matchWrap());
+
+        TextView hint = new TextView(this);
+        hint.setText("0.5 (slow / low)  —  2.0 (fast / high)");
+        hint.setTextSize(12f);
+        hint.setTextColor(Ui.MUTED);
+        hint.setGravity(Gravity.CENTER);
+        col.addView(hint, Ui.matchWrap());
+
+        final float[] picked = new float[]{0.5f + start * 0.05f};
+        valueTv.setText(fmtFloat(picked[0]) + "×");
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                picked[0] = 0.5f + progress * 0.05f;
+                valueTv.setText(fmtFloat(picked[0]) + "×");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+            }
+        });
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(col)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        cb.onPicked(picked[0]);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private static String onOff(boolean on) {

@@ -137,6 +137,44 @@ public class LibraryActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(portRow, Ui.matchWrap());
 
+        // study tools (v0.9.5 workstream B): Revision bank, Stats,
+        // Doubts bank - all read the shared review_items table
+        LinearLayout studyRow = new LinearLayout(this);
+        studyRow.setOrientation(LinearLayout.HORIZONTAL);
+        studyRow.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 2));
+        TextView revisionBtn = Ui.button(this, "Revision", Ui.GREEN);
+        revisionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(LibraryActivity.this, ReviewActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams revLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        revLp.rightMargin = Ui.dp(this, 6);
+        studyRow.addView(revisionBtn, revLp);
+        TextView statsBtn = Ui.button(this, "Stats", Ui.BLUE);
+        statsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(LibraryActivity.this, StatsActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stLp.rightMargin = Ui.dp(this, 6);
+        studyRow.addView(statsBtn, stLp);
+        TextView doubtsBtn = Ui.button(this, "Doubts", Ui.ACCENT);
+        doubtsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(LibraryActivity.this, DoubtsActivity.class));
+            }
+        });
+        studyRow.addView(doubtsBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(studyRow, Ui.matchWrap());
+
         // kind filter chips
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);

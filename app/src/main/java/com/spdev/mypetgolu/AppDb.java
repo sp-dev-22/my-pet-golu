@@ -6,6 +6,8 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import org.json.JSONArray;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -18,7 +20,11 @@ import java.util.List;
 public class AppDb extends SQLiteOpenHelper {
 
     private static final String DB = "golu_app.db";
-    private static final int VERSION = 3;
+    // NOTE (v0.9.5 workstream B): the review_items table below is new.
+    // VERSION stays 4 here on purpose - the coordinator bumps it to 5
+    // at the end, which is what makes the onUpgrade < 5 block run on
+    // upgraded installs. Fresh installs get the table from onCreate.
+    private static final int VERSION = 5;
 
     public static final String CHAT_AGENT = "agent";
     public static final String CHAT_CONVERSATION = "conversation";
@@ -31,6 +37,9 @@ public class AppDb extends SQLiteOpenHelper {
         public String title;
         public String kind;
         public String model;
+        /** id of this chat's API key in the Prefs key list (v0.9.5);
+         *  null/empty = the default key */
+        public String apiKeyId;
         public long skillId;
         /** comma-separated skill ids (v3.1: a chat can have several skills) */
         public String skillIds;
@@ -81,6 +90,30 @@ public class AppDb extends SQLiteOpenHelper {
         public String value;
     }
 
+    // ------------------------------------------- review items (v0.9.5, B)
+    // ONE table shared by the SRS Revision Bank and the Doubts Bank:
+    // kind = "srs" (a quiz question answered wrong) or "doubt" (a
+    // question sent to the Tutor with "Ask Riya - Doubt"). SRS rows
+    // carry the 4 options as a JSON array plus the correct answer, so
+    // the Revision Quiz can re-ask them; doubt rows leave options
+    // empty. due/streak are SRS-only (doubts use due = 0).
+    public static final String REVIEW_SRS = "srs";
+    public static final String REVIEW_DOUBT = "doubt";
+
+    public static class ReviewItem {
+        public long id;
+        public String kind;
+        public String topic;
+        public String question;
+        public String answer;
+        public String userAnswer;
+        public String explanation;
+        public String options;
+        public long due;
+        public int streak;
+        public long created;
+    }
+
     public AppDb(Context c) {
         super(c, DB, null, VERSION);
     }
@@ -92,6 +125,7 @@ public class AppDb extends SQLiteOpenHelper {
                 + "title TEXT NOT NULL,"
                 + "kind TEXT NOT NULL,"
                 + "model TEXT,"
+                + "api_key_id TEXT,"
                 + "skill_id INTEGER NOT NULL DEFAULT 0,"
                 + "skill_ids TEXT,"
                 + "created INTEGER NOT NULL,"
@@ -115,6 +149,18 @@ public class AppDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE settings ("
                 + "key TEXT PRIMARY KEY,"
                 + "value TEXT)");
+        db.execSQL("CREATE TABLE review_items ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "kind TEXT NOT NULL,"
+                + "topic TEXT,"
+                + "question TEXT NOT NULL,"
+                + "answer TEXT,"
+                + "user_answer TEXT,"
+                + "explanation TEXT,"
+                + "options TEXT,"
+                + "due INTEGER NOT NULL DEFAULT 0,"
+                + "streak INTEGER NOT NULL DEFAULT 0,"
+                + "created INTEGER NOT NULL)");
     }
 
     @Override
@@ -133,6 +179,28 @@ public class AppDb extends SQLiteOpenHelper {
             db.execSQL("DELETE FROM messages WHERE chat_id IN "
                     + "(SELECT id FROM chats WHERE kind='asking')");
             db.execSQL("DELETE FROM chats WHERE kind='asking'");
+        }
+        if (oldVersion < 4) {
+            // v0.9.5: each chat can pick its own API key (Prefs key-list
+            // id; null/empty = the default key). Fresh installs get the
+            // column from onCreate; upgraded installs get it here.
+            db.execSQL("ALTER TABLE chats ADD COLUMN api_key_id TEXT");
+        }
+        if (oldVersion < 5) {
+            // v0.9.5 workstream B: the shared SRS + Doubts table.
+            // Runs once the coordinator bumps VERSION to 5.
+            db.execSQL("CREATE TABLE IF NOT EXISTS review_items ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "kind TEXT NOT NULL,"
+                    + "topic TEXT,"
+                    + "question TEXT NOT NULL,"
+                    + "answer TEXT,"
+                    + "user_answer TEXT,"
+                    + "explanation TEXT,"
+                    + "options TEXT,"
+                    + "due INTEGER NOT NULL DEFAULT 0,"
+                    + "streak INTEGER NOT NULL DEFAULT 0,"
+                    + "created INTEGER NOT NULL)");
         }
     }
 
@@ -226,6 +294,13 @@ public class AppDb extends SQLiteOpenHelper {
         getWritableDatabase().update("chats", v, "id=?", new String[]{String.valueOf(id)});
     }
 
+    /** Sets this chat's API key (Prefs key-list id; "" = the default key). */
+    public void updateChatApiKeyId(long id, String apiKeyId) {
+        ContentValues v = new ContentValues();
+        v.put("api_key_id", apiKeyId == null ? "" : apiKeyId);
+        getWritableDatabase().update("chats", v, "id=?", new String[]{String.valueOf(id)});
+    }
+
     public void updateChatSkills(long id, List<Long> skillIds) {
         ContentValues v = new ContentValues();
         long first = (skillIds != null && !skillIds.isEmpty()) ? skillIds.get(0) : 0;
@@ -253,6 +328,8 @@ public class AppDb extends SQLiteOpenHelper {
         ch.title = c.getString(c.getColumnIndexOrThrow("title"));
         ch.kind = c.getString(c.getColumnIndexOrThrow("kind"));
         ch.model = c.getString(c.getColumnIndexOrThrow("model"));
+        int ak = c.getColumnIndex("api_key_id");
+        ch.apiKeyId = ak >= 0 ? c.getString(ak) : null;
         ch.skillId = c.getLong(c.getColumnIndexOrThrow("skill_id"));
         int si = c.getColumnIndex("skill_ids");
         ch.skillIds = si >= 0 ? c.getString(si) : null;
@@ -318,6 +395,13 @@ public class AppDb extends SQLiteOpenHelper {
 
     public void deleteMessage(long id) {
         getWritableDatabase().delete("messages", "id=?", new String[]{String.valueOf(id)});
+    }
+
+    /** Changes a message's text (edit your own message, v0.9.5). */
+    public void updateMessageText(long id, String text) {
+        ContentValues v = new ContentValues();
+        v.put("text", text == null ? "" : text);
+        getWritableDatabase().update("messages", v, "id=?", new String[]{String.valueOf(id)});
     }
 
     /** Changes a message's kind (used to tag a reply as a saved web app). */
@@ -572,16 +656,204 @@ public class AppDb extends SQLiteOpenHelper {
         return out;
     }
 
+    // --------------------------------------------- review items (v0.9.5 B)
+    //
+    // The SRS algorithm, in full (tiny on purpose):
+    // - a wrong quiz answer is saved due NOW, streak 0.
+    // - grading Know: streak + 1; due = now + 3 days, or + 7 days once
+    //   the streak reaches 2 (two Knows in a row). Grading Don't Know:
+    //   streak = 0; due = tomorrow. That is the whole algorithm.
+    private static final long DAY_MS = 24L * 60L * 60L * 1000L;
+
+    /** The 4 options of a quiz question as one JSON array string. */
+    public static String optionsJson(String[] options) {
+        JSONArray arr = new JSONArray();
+        if (options != null) {
+            for (int k = 0; k < 4; k++) {
+                arr.put(k < options.length && options[k] != null ? options[k] : "");
+            }
+        }
+        return arr.toString();
+    }
+
+    /**
+     * Saves a wrong quiz answer into the Revision Bank. Upserts on the
+     * question text (kind='srs'): answering the same question wrong
+     * again (e.g. replaying the quiz) refreshes it to due-now instead
+     * of making a duplicate card.
+     */
+    public long saveSrsItem(String topic, String question, String[] options,
+                            String correctAnswer, String userAnswer, String explanation) {
+        if (question == null || question.trim().isEmpty()) return -1;
+        String q = question.trim();
+        SQLiteDatabase db = getWritableDatabase();
+        Cursor c = db.query("review_items", new String[]{"id"}, "kind=? AND question=?",
+                new String[]{REVIEW_SRS, q}, null, null, null);
+        long existing = -1;
+        try {
+            if (c.moveToFirst()) existing = c.getLong(0);
+        } finally {
+            c.close();
+        }
+        ContentValues v = new ContentValues();
+        v.put("kind", REVIEW_SRS);
+        v.put("topic", topic == null ? "" : topic);
+        v.put("question", q);
+        v.put("answer", correctAnswer == null ? "" : correctAnswer);
+        v.put("user_answer", userAnswer == null ? "" : userAnswer);
+        v.put("explanation", explanation == null ? "" : explanation);
+        v.put("options", optionsJson(options));
+        v.put("due", System.currentTimeMillis());
+        v.put("streak", 0);
+        if (existing > 0) {
+            db.update("review_items", v, "id=?", new String[]{String.valueOf(existing)});
+            return existing;
+        }
+        v.put("created", System.currentTimeMillis());
+        return db.insert("review_items", null, v);
+    }
+
+    /** SRS cards whose due date has arrived, oldest-due first. */
+    public List<ReviewItem> listDueSrs() {
+        List<ReviewItem> out = new ArrayList<>();
+        Cursor c = getReadableDatabase().query("review_items", null,
+                "kind=? AND due<=?", new String[]{REVIEW_SRS,
+                        String.valueOf(System.currentTimeMillis())},
+                null, null, "due ASC");
+        try {
+            while (c.moveToNext()) out.add(reviewItemFromCursor(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** All SRS cards (for counts / next-due display), due-soonest first. */
+    public List<ReviewItem> listSrsAll() {
+        List<ReviewItem> out = new ArrayList<>();
+        Cursor c = getReadableDatabase().query("review_items", null,
+                "kind=?", new String[]{REVIEW_SRS}, null, null, "due ASC");
+        try {
+            while (c.moveToNext()) out.add(reviewItemFromCursor(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public int countDueSrs() {
+        Cursor c = getReadableDatabase().query("review_items", new String[]{"id"},
+                "kind=? AND due<=?", new String[]{REVIEW_SRS,
+                        String.valueOf(System.currentTimeMillis())},
+                null, null, null);
+        try {
+            return c.getCount();
+        } finally {
+            c.close();
+        }
+    }
+
+    /**
+     * Grades one SRS card. Know: streak + 1, due in 3 days (7 days
+     * once the streak hits 2). Don't Know: streak reset, due tomorrow.
+     */
+    public void gradeSrs(long id, boolean known) {
+        ReviewItem it = getReviewItem(id);
+        if (it == null || !REVIEW_SRS.equals(it.kind)) return;
+        long now = System.currentTimeMillis();
+        ContentValues v = new ContentValues();
+        if (known) {
+            int streak = it.streak + 1;
+            v.put("streak", streak);
+            v.put("due", now + (streak >= 2 ? 7L : 3L) * DAY_MS);
+        } else {
+            v.put("streak", 0);
+            v.put("due", now + DAY_MS);
+        }
+        getWritableDatabase().update("review_items", v, "id=?",
+                new String[]{String.valueOf(id)});
+    }
+
+    /** Saves a doubt sent to the Tutor (kind='doubt', never due). */
+    public long addDoubt(String topic, String question, String answer, String userAnswer) {
+        if (question == null || question.trim().isEmpty()) return -1;
+        ContentValues v = new ContentValues();
+        v.put("kind", REVIEW_DOUBT);
+        v.put("topic", topic == null ? "" : topic);
+        v.put("question", question.trim());
+        v.put("answer", answer == null ? "" : answer);
+        v.put("user_answer", userAnswer == null ? "" : userAnswer);
+        v.put("explanation", "");
+        v.put("options", "");
+        v.put("due", 0);
+        v.put("streak", 0);
+        v.put("created", System.currentTimeMillis());
+        return getWritableDatabase().insert("review_items", null, v);
+    }
+
+    /** All doubts, grouped by topic by the caller, newest first per topic. */
+    public List<ReviewItem> listDoubts() {
+        List<ReviewItem> out = new ArrayList<>();
+        Cursor c = getReadableDatabase().query("review_items", null,
+                "kind=?", new String[]{REVIEW_DOUBT}, null, null,
+                "topic ASC, created DESC");
+        try {
+            while (c.moveToNext()) out.add(reviewItemFromCursor(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public ReviewItem getReviewItem(long id) {
+        Cursor c = getReadableDatabase().query("review_items", null, "id=?",
+                new String[]{String.valueOf(id)}, null, null, null);
+        try {
+            if (!c.moveToFirst()) return null;
+            return reviewItemFromCursor(c);
+        } finally {
+            c.close();
+        }
+    }
+
+    public void deleteReviewItem(long id) {
+        getWritableDatabase().delete("review_items", "id=?",
+                new String[]{String.valueOf(id)});
+    }
+
+    private static ReviewItem reviewItemFromCursor(Cursor c) {
+        ReviewItem r = new ReviewItem();
+        r.id = c.getLong(c.getColumnIndexOrThrow("id"));
+        r.kind = c.getString(c.getColumnIndexOrThrow("kind"));
+        r.topic = c.getString(c.getColumnIndexOrThrow("topic"));
+        r.question = c.getString(c.getColumnIndexOrThrow("question"));
+        r.answer = c.getString(c.getColumnIndexOrThrow("answer"));
+        r.userAnswer = c.getString(c.getColumnIndexOrThrow("user_answer"));
+        r.explanation = c.getString(c.getColumnIndexOrThrow("explanation"));
+        r.options = c.getString(c.getColumnIndexOrThrow("options"));
+        r.due = c.getLong(c.getColumnIndexOrThrow("due"));
+        r.streak = c.getInt(c.getColumnIndexOrThrow("streak"));
+        r.created = c.getLong(c.getColumnIndexOrThrow("created"));
+        return r;
+    }
+
     // ------------------------------------------------------- restore helpers
     // (used by Backup only: re-insert rows with their original timestamps)
 
     /** Re-inserts a chat with its original timestamps (backup restore). */
     public long restoreChat(String title, String kind, String model, String skillIds,
                             long created, long updated) {
+        return restoreChat(title, kind, model, skillIds, created, updated, "");
+    }
+
+    /** Same, keeping the chat's picked API key id (v0.9.5). */
+    public long restoreChat(String title, String kind, String model, String skillIds,
+                            long created, long updated, String apiKeyId) {
         ContentValues v = new ContentValues();
         v.put("title", title);
         v.put("kind", kind);
         v.put("model", model);
+        v.put("api_key_id", apiKeyId == null ? "" : apiKeyId);
         long first = 0;
         if (skillIds != null && !skillIds.trim().isEmpty()) {
             try {

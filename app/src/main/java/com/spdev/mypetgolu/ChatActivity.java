@@ -48,6 +48,7 @@ public class ChatActivity extends Activity {
     private MsgAdapter adapter;
     private TextView modelBtn;
     private TextView skillBtn;
+    private TextView apiBtn;
     private TextView statusView;
     private EditText input;
     private TextView sendBtn;
@@ -57,6 +58,17 @@ public class ChatActivity extends Activity {
 
     // message selection (delete several pairs at once)
     private boolean selectionMode = false;
+    /**
+     * Intent extra: a message to send to Golu Tutor as soon as this chat
+     * opens (used by the reader's quiz "Doubt" action - ReaderActivity
+     * sends the question there). The text is put in the input and sent
+     * through the normal onSend() path, so it gets the same history,
+     * skill prompt, API-key check and reply handling as a typed
+     * message. Only honoured on a fresh open (savedInstanceState ==
+     * null), so rotating the phone never re-sends the doubt.
+     */
+    public static final String EXTRA_AUTO_SEND = "auto_send_text";
+
     private final java.util.Set<Long> selectedPairs = new java.util.HashSet<>();
 
     private final List<UserDb.UserFile> attachedFiles = new ArrayList<>();
@@ -81,7 +93,7 @@ public class ChatActivity extends Activity {
 
         LinearLayout root = Ui.column(this);
 
-        // top bar: title + model + skill buttons
+        // top bar: title + model + skill + API buttons
         LinearLayout bar = Ui.topBar(this, chat.title);
         modelBtn = smallChip();
         modelBtn.setOnClickListener(new View.OnClickListener() {
@@ -99,6 +111,14 @@ public class ChatActivity extends Activity {
             }
         });
         bar.addView(skillBtn, Ui.wrapWrap());
+        apiBtn = smallChip();
+        apiBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickApi();
+            }
+        });
+        bar.addView(apiBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
 
         // thinking status
@@ -254,6 +274,18 @@ public class ChatActivity extends Activity {
         refreshHeader();
         refreshMessages();
         scrollToBottom();
+
+        // a doubt sent here from the reader's quiz: send it at once
+        // through the normal send path (fresh open only - a rotation
+        // must not re-send it)
+        if (savedInstanceState == null) {
+            String autoSend = getIntent().getStringExtra(EXTRA_AUTO_SEND);
+            if (autoSend != null && !autoSend.trim().isEmpty()) {
+                getIntent().removeExtra(EXTRA_AUTO_SEND);
+                input.setText(autoSend);
+                onSend();
+            }
+        }
     }
 
     @Override
@@ -309,6 +341,56 @@ public class ChatActivity extends Activity {
     private void refreshHeader() {
         modelBtn.setText(chat.model == null ? Prefs.getAgentModel(this) : chat.model);
         skillBtn.setText(currentSkillLabel());
+        apiBtn.setText(currentApiLabel());
+    }
+
+    /** "API: <label>" for the chat's picked key, or "API: Default". */
+    private String currentApiLabel() {
+        if (chat.apiKeyId != null && !chat.apiKeyId.trim().isEmpty()) {
+            for (Prefs.ApiKey k : Prefs.getApiKeys(this)) {
+                if (k.id.equals(chat.apiKeyId)) return "API: " + k.label;
+            }
+        }
+        return "API: Default";
+    }
+
+    /** The key this chat's Gemini calls use: its picked key, else the default key. */
+    private String resolveChatApiKey() {
+        if (chat.apiKeyId != null && !chat.apiKeyId.trim().isEmpty()) {
+            String k = Prefs.getApiKeyById(this, chat.apiKeyId);
+            if (k != null && !k.trim().isEmpty()) return k;
+            // the picked key was deleted: fall back to the default key
+        }
+        return Prefs.getApiKey(this);
+    }
+
+    /** Same radio-list pattern as "Pick a model": one key per row, label + masked key. */
+    private void pickApi() {
+        final List<Prefs.ApiKey> keys = Prefs.getApiKeys(this);
+        if (keys.isEmpty()) {
+            Ui.toast(this, "Add an API key in Settings first");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        String defId = Prefs.getDefaultApiKeyId(this);
+        String[] items = new String[keys.size()];
+        int checked = 0;
+        for (int i = 0; i < keys.size(); i++) {
+            Prefs.ApiKey k = keys.get(i);
+            items[i] = k.label + "  " + Prefs.maskKey(k.key)
+                    + (k.id.equals(defId) ? " (default)" : "");
+            if (chat.apiKeyId != null && k.id.equals(chat.apiKeyId)) checked = i;
+            else if ((chat.apiKeyId == null || chat.apiKeyId.isEmpty())
+                    && k.id.equals(defId)) checked = i;
+        }
+        Ui.singleChoice(this, "Pick an API key", items, checked, new Ui.ChoiceCallback() {
+            @Override
+            public void onChoice(int index) {
+                chat.apiKeyId = keys.get(index).id;
+                db.updateChatApiKeyId(chatId, chat.apiKeyId);
+                refreshHeader();
+            }
+        });
     }
 
     private void pickModel() {
@@ -370,22 +452,37 @@ public class ChatActivity extends Activity {
     }
 
     private void onMessageLongPress(final AppDb.Msg msg) {
+        final boolean mine = AppDb.ROLE_USER.equals(msg.role);
+        // user messages: edit + regenerate their reply; every message:
+        // copy, delete just this one, or delete the whole pair
+        final String[] items = mine
+                ? new String[]{"Copy", "Edit message", "Regenerate reply",
+                        "Delete this message", "Delete pair", "Select pairs",
+                        "Clear whole chat"}
+                : new String[]{"Copy", "Save to Library", "Delete this message",
+                        "Delete pair", "Select pairs", "Clear whole chat"};
         new AlertDialog.Builder(this)
                 .setTitle("Message")
-                .setItems(new String[]{"Copy", "Save to Library", "Delete pair",
-                                "Select pairs", "Clear whole chat"},
+                .setItems(items,
                         new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface d, int which) {
-                                if (which == 0) {
+                                String action = items[which];
+                                if ("Copy".equals(action)) {
                                     ClipboardManager cm = (ClipboardManager)
                                             getSystemService(Context.CLIPBOARD_SERVICE);
                                     cm.setPrimaryClip(ClipData.newPlainText(
                                             "Golu message", msg.text));
                                     Ui.toast(ChatActivity.this, "Copied");
-                                } else if (which == 1) {
+                                } else if ("Edit message".equals(action)) {
+                                    editUserMessage(msg);
+                                } else if ("Regenerate reply".equals(action)) {
+                                    regenerateReply(msg);
+                                } else if ("Delete this message".equals(action)) {
+                                    deleteSingleMessage(msg);
+                                } else if ("Save to Library".equals(action)) {
                                     saveMessageToLibrary(msg);
-                                } else if (which == 2) {
+                                } else if ("Delete pair".equals(action)) {
                                     Ui.confirm(ChatActivity.this, "Delete pair?",
                                             "This deletes this message and its reply.",
                                             new Ui.ConfirmCallback() {
@@ -395,7 +492,7 @@ public class ChatActivity extends Activity {
                                                     refreshMessages();
                                                 }
                                             });
-                                } else if (which == 3) {
+                                } else if ("Select pairs".equals(action)) {
                                     enterSelectionMode(AppDb.pairKey(msgs, msgs.indexOf(msg)));
                                 } else {
                                     clearWholeChat();
@@ -403,6 +500,68 @@ public class ChatActivity extends Activity {
                             }
                         })
                 .show();
+    }
+
+    /** The AI reply right after a user message, or null when there is none. */
+    private AppDb.Msg replyAfter(AppDb.Msg msg) {
+        if (msgs == null) return null;
+        for (int i = 0; i < msgs.size(); i++) {
+            if (msgs.get(i).id == msg.id && i + 1 < msgs.size()
+                    && AppDb.ROLE_AI.equals(msgs.get(i + 1).role)) {
+                return msgs.get(i + 1);
+            }
+        }
+        return null;
+    }
+
+    /** The messages before this one (last 12), for the prompt history. */
+    private List<AppDb.Msg> historyBefore(AppDb.Msg msg) {
+        List<AppDb.Msg> out = new ArrayList<>();
+        if (msgs == null) return out;
+        for (AppDb.Msg m : msgs) {
+            if (m.id == msg.id) break;
+            out.add(m);
+        }
+        int from = Math.max(0, out.size() - 12);
+        return new ArrayList<>(out.subList(from, out.size()));
+    }
+
+    /** Edit your own message, then regenerate the AI reply for it. */
+    private void editUserMessage(final AppDb.Msg msg) {
+        Ui.longInput(this, "Edit message", "Your message", msg.text,
+                new Ui.InputCallback() {
+                    @Override
+                    public void onInput(String text) {
+                        if (text == null || text.isEmpty() || text.equals(msg.text)) return;
+                        AppDb.Msg reply = replyAfter(msg);
+                        db.updateMessageText(msg.id, text);
+                        if (reply != null) db.deleteMessage(reply.id);
+                        refreshMessages();
+                        sendToGemini(text, text, historyBefore(msg), false);
+                    }
+                });
+    }
+
+    /** Ask for a fresh AI reply to this user message (the old reply is dropped). */
+    private void regenerateReply(final AppDb.Msg msg) {
+        AppDb.Msg reply = replyAfter(msg);
+        final List<AppDb.Msg> history = historyBefore(msg);
+        if (reply != null) db.deleteMessage(reply.id);
+        refreshMessages();
+        sendToGemini(msg.text, msg.text, history, false);
+    }
+
+    /** Deletes just this one message (its pair partner stays). */
+    private void deleteSingleMessage(final AppDb.Msg msg) {
+        Ui.confirm(this, "Delete this message?",
+                "Only this message is deleted - its reply stays.",
+                new Ui.ConfirmCallback() {
+                    @Override
+                    public void onYes() {
+                        db.deleteMessage(msg.id);
+                        refreshMessages();
+                    }
+                });
     }
 
     /** Long-press "Save to Library": web app replies save as clean HTML, and
@@ -550,11 +709,6 @@ public class ChatActivity extends Activity {
             Ui.toast(this, "Type a message or attach a file first");
             return;
         }
-        if (!Prefs.hasApiKey(this)) {
-            Ui.toast(this, "Add your Gemini API key in Settings");
-            startActivity(new Intent(this, SettingsActivity.class));
-            return;
-        }
 
         // history BEFORE adding the new user message (so it is not duplicated)
         final List<AppDb.Msg> history = db.lastMessages(chatId, 12);
@@ -562,8 +716,35 @@ public class ChatActivity extends Activity {
         if (userText.isEmpty()) {
             userText = "Attached " + attachCount + " file(s) for study.";
         }
-        db.addMessage(chatId, AppDb.ROLE_USER, userText, "text");
+        String promptText = text.isEmpty()
+                ? "Please look at the attached files and help me study them."
+                : text;
         input.setText("");
+        sendToGemini(userText, promptText, history, true);
+    }
+
+    /**
+     * Sends one user message to Gemini and saves the reply. When
+     * storeUserMessage is true the message is stored first (a fresh
+     * send); edit and regenerate pass false because the message is
+     * already in the DB. The call uses this chat's picked API key, or
+     * the default key when none is picked.
+     */
+    private void sendToGemini(final String storedText, final String sendText,
+                              final List<AppDb.Msg> history,
+                              final boolean storeUserMessage) {
+        if (busy) return;
+        if (!Prefs.hasApiKey(this)) {
+            Ui.toast(this, "Add your Gemini API key in Settings");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        if (storeUserMessage) {
+            db.addMessage(chatId, AppDb.ROLE_USER, storedText, "text");
+            // v0.9.5 workstream B: a fresh sent message counts today
+            // towards the study streak (edits/regenerates don't)
+            Stats.recordStudyDay(this);
+        }
         refreshMessages();
         scrollToBottom();
         setBusy(true);
@@ -572,8 +753,7 @@ public class ChatActivity extends Activity {
         final String systemPrompt = Skills.effectivePrompt(this, db, skills);
         final boolean jsonMode = Skills.needsJsonMode(skills);
         final String model = chat.model == null ? Prefs.getAgentModel(this) : chat.model;
-        final String apiKey = Prefs.getApiKey(this);
-        final String sendText = text;
+        final String apiKey = resolveChatApiKey();
         final List<UserDb.UserFile> files = new ArrayList<>(attachedFiles);
         final List<AiDb.Item> items = new ArrayList<>(attachedItems);
 
