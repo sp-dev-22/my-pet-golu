@@ -26,8 +26,8 @@ import java.util.List;
  * flashcards as tap-to-flip cards, one-liners as a clean list, and
  * questions with their answers and explanations.
  *
- * Deliberately voice-free: no TTS, no STT, no mic and no speaker button
- * anywhere here. Speech stays in Talk mode only.
+ * Deliberately voice-free: no mic and no speaker button anywhere
+ * here. Voice stays in Talk Live only.
  */
 public class ReaderActivity extends Activity {
 

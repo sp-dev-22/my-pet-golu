@@ -7,27 +7,28 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.io.File;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Settings: API key, models, voice languages, Talk voice toggle, web app
- * result sharing, reminders (opens the Reminders screen), backup &
- * restore and data wipe. All rows rebuild on resume.
+ * Settings: API keys, models, appearance, web app result sharing,
+ * reminders (opens the Reminders screen), backup & restore and data
+ * wipe. All rows rebuild on resume.
+ *
+ * There is deliberately NO buddy/avatar section here (v0.10.0): the
+ * avatar's look, name and live voice are edited by asking in Chats or
+ * Talk Live, like Muse.
  */
 public class SettingsActivity extends Activity {
 
@@ -244,7 +245,7 @@ public class SettingsActivity extends Activity {
                 pickModel(0);
             }
         }));
-        body.addView(row("Talk model", Prefs.getConversationModel(this), new View.OnClickListener() {
+        body.addView(row("Delegate model", Prefs.getDelegateModel(this), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pickModel(1);
@@ -256,6 +257,10 @@ public class SettingsActivity extends Activity {
                 pickModel(2);
             }
         }));
+        body.addView(note("Talk itself is Gemini Live ("
+                + GeminiLiveClient.LIVE_MODEL + "). The delegate model does the "
+                + "bigger study tasks " + Prefs.getBuddyName(this)
+                + " hands over during a live talk - quizzes, notes, long answers."));
 
         body.addView(Ui.section(this, "Saved models"));
         final List<String> saved = Prefs.getSavedModels(this);
@@ -279,27 +284,6 @@ public class SettingsActivity extends Activity {
         });
         body.addView(withBottomMargin(addModelBtn));
 
-        // ----------------------------------------------------------------- buddy
-        body.addView(Ui.section(this, "Buddy"));
-        body.addView(row("Buddy name", Prefs.getBuddyName(this), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Ui.input(SettingsActivity.this, "Buddy name",
-                        "Name for your study buddy, e.g. Chintu",
-                        Prefs.getBuddyName(SettingsActivity.this), new Ui.InputCallback() {
-                            @Override
-                            public void onInput(String text) {
-                                if (text == null || text.trim().isEmpty()) return;
-                                Prefs.setBuddyName(SettingsActivity.this, text);
-                                refresh();
-                            }
-                        });
-            }
-        }));
-        body.addView(note("Your buddy's name, used on Home, in chats and when "
-                + "your buddy talks about itself. The boy/girl look is picked in "
-                + "the Buddy panel on Home."));
-
         // ------------------------------------------------------------ appearance
         body.addView(Ui.section(this, "Appearance"));
         body.addView(row("Night mode", nightModeLabel(Prefs.getNightMode(this)),
@@ -320,75 +304,6 @@ public class SettingsActivity extends Activity {
                 + "dark mode. This screen changes at once; other screens change "
                 + "the next time you open them. The accent colour tints buttons "
                 + "and chips in both light and dark mode."));
-
-        // ------------------------------------------------------------ home banner (v0.9.5 C)
-        body.addView(Ui.section(this, "Home banner"));
-        body.addView(row("Home banner",
-                Prefs.getBannerEmoji(this) + " " + Prefs.getBannerText(this),
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        editBanner();
-                    }
-                }));
-        body.addView(note("The banner shown on Home, above "
-                + Prefs.getBuddyName(this) + ". Tap it to change the text, "
-                + "the emoji and the colour."));
-
-        // ----------------------------------------------------------------- voice
-        body.addView(Ui.section(this, "Voice"));
-        body.addView(row("TTS language", langLabel(Prefs.getTtsLang(this)), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickLanguage(true);
-            }
-        }));
-        body.addView(row("STT language", langLabel(Prefs.getSttLang(this)), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickLanguage(false);
-            }
-        }));
-        body.addView(row("Buddy voice", buddyVoiceLabel(), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickVoice();
-            }
-        }));
-        body.addView(row("Speech speed", fmtFloat(Prefs.getTtsRate(this)) + "×",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        pickRate();
-                    }
-                }));
-        body.addView(row("Pitch", pitchLabel(), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickPitch();
-            }
-        }));
-        body.addView(note("Pick a voice from your phone's voices (Hindi "
-                + "first), or leave it on Auto: a girl buddy uses a female "
-                + "voice when your phone has one, otherwise a slightly "
-                + "higher pitch; a boy buddy uses the default voice. "
-                + "Speed and pitch apply in Talk from the next reply - "
-                + "the voice is picked again whenever the look changes, "
-                + "so switching Boy/Girl in the Buddy panel on Home "
-                + "takes effect the next time you open Talk."));
-
-        // ------------------------------------------------------------------ talk
-        // The Mic button in Talk is the only mic control (v0.9.4: the Mic
-        // row / chip gate is gone - it could silently veto the button),
-        // so Talk keeps just the voice-replies row here.
-        body.addView(Ui.section(this, "Talk"));
-        body.addView(row("Voice replies (TTS)", onOff(Prefs.isConvTtsOn(this)), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Prefs.setConvTtsOn(SettingsActivity.this, !Prefs.isConvTtsOn(SettingsActivity.this));
-                refresh();
-            }
-        }));
 
         // -------------------------------------------------------------- web apps
         body.addView(Ui.section(this, "Web apps"));
@@ -478,8 +393,15 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.9.5 - your study buddy. Chats, library, files and memory "
-                + "stay on your device; only your messages and attached files go to Gemini."));
+        body.addView(note("Golu Study Buddy 0.10.0 - your study buddy.\n\n"
+                + "What's new: a real 3D avatar in Chats and Talk; Talk is now "
+                + "live voice conversation (Gemini Live) - just talk, interrupt, "
+                + "and ask for quizzes/notes which another model prepares; the "
+                + "avatar's look, name and voice are edited by ASKING in Chats "
+                + "or Talk, and safe app settings can be changed by voice. "
+                + "Timer, home banner and the old Talk system are removed.\n\n"
+                + "Chats, library, files and memory stay on your device; only "
+                + "your messages, attached files and live voice go to Gemini."));
     }
 
     // ----------------------------------------------------------------- helpers
@@ -592,12 +514,12 @@ public class SettingsActivity extends Activity {
         return r;
     }
 
-    /** which: 0 agent, 1 conversation, 2 background */
+    /** which: 0 agent, 1 delegate (Talk Live tasks), 2 background */
     private void pickModel(final int which) {
         final List<String> models = Prefs.getSavedModels(this);
         String[] items = models.toArray(new String[models.size()]);
         String current;
-        if (which == 1) current = Prefs.getConversationModel(this);
+        if (which == 1) current = Prefs.getDelegateModel(this);
         else if (which == 2) current = Prefs.getBackgroundModel(this);
         else current = Prefs.getAgentModel(this);
         int checked = models.indexOf(current);
@@ -606,7 +528,7 @@ public class SettingsActivity extends Activity {
             @Override
             public void onChoice(int index) {
                 String model = models.get(index);
-                if (which == 1) Prefs.setConversationModel(SettingsActivity.this, model);
+                if (which == 1) Prefs.setDelegateModel(SettingsActivity.this, model);
                 else if (which == 2) Prefs.setBackgroundModel(SettingsActivity.this, model);
                 else Prefs.setAgentModel(SettingsActivity.this, model);
                 refresh();
@@ -656,49 +578,6 @@ public class SettingsActivity extends Activity {
                 });
     }
 
-    /**
-     * Home banner editor (v0.9.5 C): three short steps - text, then
-     * emoji, then colour. Each step keeps the previous answers, and
-     * Cancel at any step leaves the saved banner untouched.
-     */
-    private void editBanner() {
-        Ui.input(this, "Home banner text", "Banner text, e.g. Time to study!",
-                Prefs.getBannerText(this), new Ui.InputCallback() {
-                    @Override
-                    public void onInput(final String text) {
-                        if (text == null || text.isEmpty()) return;
-                        Ui.input(SettingsActivity.this, "Home banner emoji",
-                                "One emoji, e.g. \uD83D\uDCDa",
-                                Prefs.getBannerEmoji(SettingsActivity.this),
-                                new Ui.InputCallback() {
-                                    @Override
-                                    public void onInput(final String emoji) {
-                                        if (emoji == null || emoji.isEmpty()) return;
-                                        Ui.singleChoice(SettingsActivity.this,
-                                                "Home banner colour",
-                                                Prefs.BANNER_COLOR_NAMES,
-                                                Prefs.getBannerColorIndex(
-                                                        SettingsActivity.this),
-                                                new Ui.ChoiceCallback() {
-                                                    @Override
-                                                    public void onChoice(int index) {
-                                                        Prefs.setBannerText(
-                                                                SettingsActivity.this, text);
-                                                        Prefs.setBannerEmoji(
-                                                                SettingsActivity.this, emoji);
-                                                        Prefs.setBannerColorIndex(
-                                                                SettingsActivity.this, index);
-                                                        Ui.toast(SettingsActivity.this,
-                                                                "Banner saved - see it on Home");
-                                                        refresh();
-                                                    }
-                                                });
-                                    }
-                                });
-                    }
-                });
-    }
-
     /** Web app results: ask each time, always share, or never share. */
     private void pickShareMode() {
         Ui.singleChoice(this, "Share web app results with " + Prefs.getBuddyName(this),
@@ -716,196 +595,6 @@ public class SettingsActivity extends Activity {
         if (mode == Prefs.SHARE_ALWAYS) return "Always share";
         if (mode == Prefs.SHARE_NEVER) return "Never share";
         return "Ask each time";
-    }
-
-    private void pickLanguage(final boolean tts) {
-        String current = tts ? Prefs.getTtsLang(this) : Prefs.getSttLang(this);
-        Ui.singleChoice(this, tts ? "TTS language" : "STT language",
-                new String[]{"Hindi", "English"}, "en".equals(current) ? 1 : 0,
-                new Ui.ChoiceCallback() {
-                    @Override
-                    public void onChoice(int index) {
-                        String lang = index == 1 ? "en" : "hi";
-                        if (tts) Prefs.setTtsLang(SettingsActivity.this, lang);
-                        else Prefs.setSttLang(SettingsActivity.this, lang);
-                        refresh();
-                    }
-                });
-    }
-
-    private static String langLabel(String lang) {
-        return "en".equals(lang) ? "English" : "Hindi";
-    }
-
-    /**
-     * The picked voice name (shortened for the row), or "Female (auto)" /
-     * "Male (auto)" when the voice is picked automatically by gender.
-     */
-    private String buddyVoiceLabel() {
-        String manual = Prefs.getTtsVoiceName(this);
-        if (!manual.isEmpty()) {
-            return manual.length() > 28 ? manual.substring(0, 27) + "…" : manual;
-        }
-        return Prefs.getGender(this) == 1 ? "Female (auto)" : "Male (auto)";
-    }
-
-    /** Pitch row: the picked pitch, or "Auto" when the gender pitch applies. */
-    private String pitchLabel() {
-        float p = Prefs.getTtsPitch(this);
-        return p > 0 ? fmtFloat(p) + "×" : "Auto";
-    }
-
-    /** "0.95" for 0.95f, "1" for 1.0f, "1.3" for 1.3f. */
-    private static String fmtFloat(float v) {
-        String s = String.format(Locale.US, "%.2f", v);
-        while (s.endsWith("0")) s = s.substring(0, s.length() - 1);
-        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
-        return s;
-    }
-
-    /**
-     * Voice picker: lists the phone's TTS voices (current TTS language
-     * first) with "Auto (by gender)" on top. Picking one stores the
-     * voice name; Auto clears the manual pick so the gender auto-pick
-     * runs again. Talk applies the new voice from its next reply.
-     */
-    private void pickVoice() {
-        Ui.toast(this, "Loading voices…");
-        GoluVoice.listVoices(this, Prefs.getTtsLocale(this),
-                new GoluVoice.VoiceListListener() {
-                    @Override
-                    public void onVoices(List<Voice> voices) {
-                        if (destroyed) return;
-                        showVoicePicker(voices);
-                    }
-                });
-    }
-
-    private void showVoicePicker(final List<Voice> voices) {
-        final List<String> names = new ArrayList<>();
-        for (Voice v : voices) {
-            if (v != null && v.getName() != null) names.add(v.getName());
-        }
-        String[] items = new String[names.size() + 1];
-        items[0] = "Auto (by gender)";
-        for (int i = 0; i < names.size(); i++) items[i + 1] = names.get(i);
-        int checked = 0;
-        String manual = Prefs.getTtsVoiceName(this);
-        if (!manual.isEmpty()) {
-            int idx = names.indexOf(manual);
-            if (idx >= 0) checked = idx + 1;
-        }
-        Ui.singleChoice(this, "Buddy voice", items, checked, new Ui.ChoiceCallback() {
-            @Override
-            public void onChoice(int index) {
-                if (index == 0) {
-                    Prefs.setTtsVoiceName(SettingsActivity.this, "");
-                    Ui.toast(SettingsActivity.this, "Voice: auto (by gender)");
-                } else {
-                    Prefs.setTtsVoiceName(SettingsActivity.this, names.get(index - 1));
-                    Ui.toast(SettingsActivity.this, "Voice: " + names.get(index - 1));
-                }
-                refresh();
-            }
-        });
-    }
-
-    /** Speech speed slider: 0.5-2.0, saved on OK. */
-    private void pickRate() {
-        pickSlider("Speech speed", Prefs.getTtsRate(this), new SliderCallback() {
-            @Override
-            public void onPicked(float value) {
-                Prefs.setTtsRate(SettingsActivity.this, value);
-                refresh();
-            }
-        });
-    }
-
-    /**
-     * Pitch slider: 0.5-2.0, saved on OK. Starts at the current pitch,
-     * or at the auto pitch (1.15, 1.3 for a girl) when none is picked.
-     */
-    private void pickPitch() {
-        float current = Prefs.getTtsPitch(this);
-        if (current <= 0) current = Prefs.getGender(this) == 1 ? 1.3f : 1.15f;
-        pickSlider("Pitch", current, new SliderCallback() {
-            @Override
-            public void onPicked(float value) {
-                Prefs.setTtsPitch(SettingsActivity.this, value);
-                refresh();
-            }
-        });
-    }
-
-    public interface SliderCallback {
-        void onPicked(float value);
-    }
-
-    /**
-     * SeekBar dialog for a 0.5-2.0 value in 0.05 steps. The value is
-     * only saved when OK is tapped; Cancel leaves the setting alone.
-     */
-    private void pickSlider(String title, float current, final SliderCallback cb) {
-        final int steps = 30; // (2.0 - 0.5) / 0.05
-        int start = Math.round((current - 0.5f) / 0.05f);
-        if (start < 0) start = 0;
-        if (start > steps) start = steps;
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 4));
-
-        final TextView valueTv = new TextView(this);
-        valueTv.setTextSize(18f);
-        valueTv.setTypeface(Typeface.DEFAULT_BOLD);
-        valueTv.setTextColor(Ui.INK);
-        valueTv.setGravity(Gravity.CENTER);
-        col.addView(valueTv, Ui.matchWrap());
-
-        final SeekBar bar = new SeekBar(this);
-        bar.setMax(steps);
-        bar.setProgress(start);
-        col.addView(bar, Ui.matchWrap());
-
-        TextView hint = new TextView(this);
-        hint.setText("0.5 (slow / low)  —  2.0 (fast / high)");
-        hint.setTextSize(12f);
-        hint.setTextColor(Ui.MUTED);
-        hint.setGravity(Gravity.CENTER);
-        col.addView(hint, Ui.matchWrap());
-
-        final float[] picked = new float[]{0.5f + start * 0.05f};
-        valueTv.setText(fmtFloat(picked[0]) + "×");
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
-                picked[0] = 0.5f + progress * 0.05f;
-                valueTv.setText(fmtFloat(picked[0]) + "×");
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-            }
-        });
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(col)
-                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        cb.onPicked(picked[0]);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private static String onOff(boolean on) {
-        return on ? "ON" : "OFF";
     }
 
     /** Tappable card row: label on the left, value on the right. */

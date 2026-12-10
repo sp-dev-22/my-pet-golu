@@ -24,10 +24,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Shared file-attach picker (agent chats and Talk): files from the user's
+ * Shared file-attach picker (agent chats): files from the user's
  * folders (with sub-folder paths) and items from the Library (with Library
  * folders), grouped under folder headers, with a search field on top.
- * The caller caps how many can be picked (10 in agent chats, 3 in Talk).
+ * The caller caps how many can be picked (10 in agent chats).
  */
 public final class AttachPicker {
 

@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * All user settings, stored in SharedPreferences ("golu_study").
@@ -52,15 +51,7 @@ public final class Prefs {
     private static final String K_MODEL_CONVO = "model_convo";
     private static final String K_MODEL_BG = "model_bg";
     private static final String K_MODELS_SAVED = "models_saved";
-    private static final String K_TTS_LANG = "tts_lang";
-    private static final String K_STT_LANG = "stt_lang";
-    private static final String K_TTS_VOICE = "tts_voice";
-    private static final String K_TTS_RATE = "tts_rate";
-    private static final String K_TTS_PITCH = "tts_pitch";
     private static final String K_MEMORY_ON = "memory_enabled";
-    private static final String K_CONV_MIC = "conv_mic";
-    private static final String K_CONV_TTS = "conv_tts";
-    private static final String K_CONV_STT = "conv_stt";
     private static final String K_REMINDER_ON = "reminder_on";
     private static final String K_REMINDER_HOUR = "reminder_hour";
     private static final String K_REMINDER_MIN = "reminder_min";
@@ -76,11 +67,9 @@ public final class Prefs {
     private static final String K_WEBAPP_SHARE = "webapp_share";
     private static final String K_BUDDY_NAME = "buddy_name";
     private static final String K_NIGHT_MODE = "night_mode";
-    private static final String K_TALK_TYPE = "talk_type";
-    private static final String K_BANNER_TEXT = "banner_text";
-    private static final String K_BANNER_EMOJI = "banner_emoji";
-    private static final String K_BANNER_COLOR = "banner_color";
     private static final String K_ACCENT = "accent";
+    private static final String K_AVATAR_CONFIG = "avatar_config";
+    private static final String K_LIVE_VOICE = "live_voice";
 
     /** Night mode: light theme (the default, preserves the current look). */
     public static final int NIGHT_LIGHT = 0;
@@ -96,27 +85,9 @@ public final class Prefs {
     /** Web app results: never share; keep the result on the device only. */
     public static final int SHARE_NEVER = 2;
 
-    // ------------------------------------------------- talk mode (v0.9.5 C)
-    /** Talk mode: normal free chat (the pre-v0.9.5 behaviour). */
-    public static final int TALK_NORMAL = 0;
-    /** Talk mode: Riya quizzes the user, one MCQ at a time, score at the end. */
-    public static final int TALK_QUIZ = 1;
-    /** Talk mode: Riya asks questions one by one and gives feedback per answer. */
-    public static final int TALK_QA = 2;
-
     // ------------------------------------------- accent colour (v0.9.5 C)
     /** Accent colour names, in the same order as Ui's accent tables. */
     public static final String[] ACCENT_NAMES = {"Orange", "Green", "Blue", "Purple"};
-
-    // -------------------------------------------- home banner (v0.9.5 C)
-    /** Banner background colours (shown on Home). */
-    public static final int[] BANNER_COLORS = {
-            0xFFEF6C00, 0xFF2E7D32, 0xFF1565C0, 0xFF7B1FA2, 0xFFC2185B
-    };
-    /** Banner colour names, in the same order as BANNER_COLORS. */
-    public static final String[] BANNER_COLOR_NAMES = {
-            "Orange", "Green", "Blue", "Purple", "Pink"
-    };
 
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
@@ -417,12 +388,17 @@ public final class Prefs {
         sp(c).edit().putString(K_MODEL_AGENT, m).apply();
     }
 
-    public static String getConversationModel(Context c) {
+    /**
+     * The model Talk Live delegates bigger study tasks to (the old
+     * "Talk model" slot - same stored key, so existing installs keep
+     * their pick; Talk itself is Gemini Live now).
+     */
+    public static String getDelegateModel(Context c) {
         migrateModelsIfNeeded(c);
         return mapOldModel(sp(c).getString(K_MODEL_CONVO, "gemini-3.5-flash-lite"));
     }
 
-    public static void setConversationModel(Context c, String m) {
+    public static void setDelegateModel(Context c, String m) {
         sp(c).edit().putString(K_MODEL_CONVO, m).apply();
     }
 
@@ -435,84 +411,6 @@ public final class Prefs {
         sp(c).edit().putString(K_MODEL_BG, m).apply();
     }
 
-    // ------------------------------------------------------------- languages
-
-    /** "hi" or "en" */
-    public static String getTtsLang(Context c) {
-        return sp(c).getString(K_TTS_LANG, "hi");
-    }
-
-    public static void setTtsLang(Context c, String lang) {
-        sp(c).edit().putString(K_TTS_LANG, lang).apply();
-    }
-
-    /** "hi" or "en" */
-    public static String getSttLang(Context c) {
-        return sp(c).getString(K_STT_LANG, "hi");
-    }
-
-    public static void setSttLang(Context c, String lang) {
-        sp(c).edit().putString(K_STT_LANG, lang).apply();
-    }
-
-    public static Locale getTtsLocale(Context c) {
-        return "en".equals(getTtsLang(c)) ? Locale.US : new Locale("hi", "IN");
-    }
-
-    public static String getSttTag(Context c) {
-        return "en".equals(getSttLang(c)) ? "en-IN" : "hi-IN";
-    }
-
-    // ------------------------------------------------------- voice choice (v0.9.4)
-
-    /**
-     * Manually picked TTS voice name (the Voice.getName() string, e.g.
-     * "hi-in-x-hia-local"). "" = no manual pick: the voice is picked
-     * automatically by gender (see GoluVoice.applyGenderVoice). A manual
-     * pick wins over the auto-pick until the user resets it in Settings.
-     */
-    public static String getTtsVoiceName(Context c) {
-        String v = sp(c).getString(K_TTS_VOICE, "");
-        return v == null ? "" : v;
-    }
-
-    public static void setTtsVoiceName(Context c, String name) {
-        sp(c).edit().putString(K_TTS_VOICE, name == null ? "" : name).apply();
-    }
-
-    /** Speech rate, 0.5-2.0. Default 0.95 - the rate used before v0.9.4. */
-    public static float getTtsRate(Context c) {
-        float r = sp(c).getFloat(K_TTS_RATE, 0.95f);
-        if (r < 0.5f) r = 0.5f;
-        if (r > 2.0f) r = 2.0f;
-        return r;
-    }
-
-    public static void setTtsRate(Context c, float rate) {
-        if (rate < 0.5f) rate = 0.5f;
-        if (rate > 2.0f) rate = 2.0f;
-        sp(c).edit().putFloat(K_TTS_RATE, rate).apply();
-    }
-
-    /**
-     * Speech pitch, 0.5-2.0 - or -1 when the user never picked one.
-     * -1 means "auto": the gender pitch applies (1.15, or 1.3 for a
-     * girl whose phone has no female voice - the pre-v0.9.4 behaviour).
-     * Out-of-range stored values (e.g. from a hand-edited backup) also
-     * fall back to auto.
-     */
-    public static float getTtsPitch(Context c) {
-        float p = sp(c).getFloat(K_TTS_PITCH, -1f);
-        if (p > 0 && (p < 0.5f || p > 2.0f)) return -1f;
-        return p;
-    }
-
-    public static void setTtsPitch(Context c, float pitch) {
-        if (pitch < 0.5f) pitch = 0.5f;
-        if (pitch > 2.0f) pitch = 2.0f;
-        sp(c).edit().putFloat(K_TTS_PITCH, pitch).apply();
-    }
-
     // ---------------------------------------------------------------- memory
 
     public static boolean isMemoryEnabled(Context c) {
@@ -523,7 +421,7 @@ public final class Prefs {
         sp(c).edit().putBoolean(K_MEMORY_ON, on).apply();
     }
 
-    // ------------------------------------------------- conversation toggles
+    // ------------------------------------------------------- seeding flags
 
     /** Built-in skills were seeded once (avoids re-checking the DB every launch). */
     public static boolean isSkillsSeeded(Context c) {
@@ -634,30 +532,6 @@ public final class Prefs {
 
     public static void setSpAiAgentRemovedV94(Context c) {
         sp(c).edit().putBoolean(K_SP_AI_AGENT_REMOVED_V94, true).apply();
-    }
-
-    public static boolean isConvMicOn(Context c) {
-        return sp(c).getBoolean(K_CONV_MIC, true);
-    }
-
-    public static void setConvMicOn(Context c, boolean on) {
-        sp(c).edit().putBoolean(K_CONV_MIC, on).apply();
-    }
-
-    public static boolean isConvTtsOn(Context c) {
-        return sp(c).getBoolean(K_CONV_TTS, true);
-    }
-
-    public static void setConvTtsOn(Context c, boolean on) {
-        sp(c).edit().putBoolean(K_CONV_TTS, on).apply();
-    }
-
-    public static boolean isConvSttOn(Context c) {
-        return sp(c).getBoolean(K_CONV_STT, true);
-    }
-
-    public static void setConvSttOn(Context c, boolean on) {
-        sp(c).edit().putBoolean(K_CONV_STT, on).apply();
     }
 
     // --------------------------------------------------------------- reminder
@@ -775,95 +649,33 @@ public final class Prefs {
         sp(c).edit().putString(K_CUSTOM_REMINDERS, arr.toString()).apply();
     }
 
-    // ------------------------------------------------------------- Golu look
-
-    public static int getPalette(Context c) {
-        return sp(c).getInt(K_LOOK_PALETTE, 0);
-    }
-
-    public static int getGender(Context c) {
-        return sp(c).getInt(K_LOOK_GENDER, 0);
-    }
-
-    public static int getOutfit(Context c) {
-        return sp(c).getInt(K_LOOK_OUTFIT, 0);
-    }
-
-    public static int getAccessory(Context c) {
-        return sp(c).getInt(K_LOOK_ACCESSORY, 0);
-    }
-
-    /** Clothes colour index into PetView.CLOTHES_COLORS; -1 = the outfit's own colour. */
-    public static int getClothesColor(Context c) {
-        return sp(c).getInt(K_LOOK_CLOTHES_COLOR, -1);
-    }
-
-    /** Hat index into PetView.HAT_NAME; 0 = none. */
-    public static int getHat(Context c) {
-        return sp(c).getInt(K_LOOK_HAT, 0);
-    }
-
-    /** Glasses index into PetView.GLASSES_NAME; 0 = none. */
-    public static int getGlasses(Context c) {
-        return sp(c).getInt(K_LOOK_GLASSES, 0);
-    }
+    // ------------------------------------------------- 3D avatar (v0.10.0)
 
     /**
-     * One-time v0.8.0 look migration. Before v0.8.0 the single "accessory"
-     * slot held Bow(1), Cap(2), Glasses(3) and Flower(4); now hats and
-     * glasses have their own slots and the accessory slot is None(0),
-     * Bow(1), Flower(2), Star Clip(3), Earmuffs(4). Maps an old saved
-     * accessory into the new slots so nobody loses their look:
-     * Cap -> hat, Glasses -> glasses, Flower -> accessory 2, Bow stays.
-     * Call this before reading the look (MainActivity and
-     * ConversationActivity do it in onCreate).
+     * The avatar appearance as one JSON string (see AvatarConfig).
+     * Empty on installs that have not run v0.10.0 yet - AvatarConfig
+     * then migrates the old 2D look prefs once. There is no buddy
+     * settings screen: the avatar is edited by asking in Chats/Talk.
      */
-    public static void migrateLookIfNeeded(Context c) {
-        SharedPreferences p = sp(c);
-        if (p.getBoolean(K_LOOK_MIGRATED_V80, false)) return;
-        int accessory = p.getInt(K_LOOK_ACCESSORY, 0);
-        int hat = p.getInt(K_LOOK_HAT, 0);
-        int glasses = p.getInt(K_LOOK_GLASSES, 0);
-        SharedPreferences.Editor e = p.edit();
-        if (accessory == 2) { // old Cap
-            e.putInt(K_LOOK_HAT, 1);
-            e.putInt(K_LOOK_ACCESSORY, 0);
-        } else if (accessory == 3) { // old Glasses
-            e.putInt(K_LOOK_GLASSES, 1);
-            e.putInt(K_LOOK_ACCESSORY, 0);
-        } else if (accessory == 4) { // old Flower -> new index 2
-            e.putInt(K_LOOK_ACCESSORY, 2);
-        }
-        if (hat < 0 || hat >= PetView.HAT_NAME.length) e.putInt(K_LOOK_HAT, 0);
-        if (glasses < 0 || glasses >= PetView.GLASSES_NAME.length) {
-            e.putInt(K_LOOK_GLASSES, 0);
-        }
-        e.putBoolean(K_LOOK_MIGRATED_V80, true);
-        e.apply();
+    public static String getAvatarConfigJson(Context c) {
+        String v = sp(c).getString(K_AVATAR_CONFIG, "");
+        return v == null ? "" : v;
     }
 
-    public static void saveLook(Context c, int palette, int gender, int outfit, int accessory) {
-        saveLook(c, palette, gender, outfit, accessory, getClothesColor(c));
+    public static void setAvatarConfigJson(Context c, String json) {
+        sp(c).edit().putString(K_AVATAR_CONFIG, json == null ? "" : json).apply();
     }
 
-    public static void saveLook(Context c, int palette, int gender, int outfit, int accessory,
-                                int clothesColor) {
-        saveLook(c, palette, gender, outfit, accessory, clothesColor,
-                getHat(c), getGlasses(c));
+    /** Gemini Live voice preset name; "" = auto (by presentation). */
+    public static String getLiveVoice(Context c) {
+        String v = sp(c).getString(K_LIVE_VOICE, "");
+        return v == null ? "" : v;
     }
 
-    public static void saveLook(Context c, int palette, int gender, int outfit, int accessory,
-                                int clothesColor, int hat, int glasses) {
-        sp(c).edit()
-                .putInt(K_LOOK_PALETTE, palette)
-                .putInt(K_LOOK_GENDER, gender)
-                .putInt(K_LOOK_OUTFIT, outfit)
-                .putInt(K_LOOK_ACCESSORY, accessory)
-                .putInt(K_LOOK_CLOTHES_COLOR, clothesColor)
-                .putInt(K_LOOK_HAT, hat)
-                .putInt(K_LOOK_GLASSES, glasses)
-                .apply();
+    public static void setLiveVoice(Context c, String voice) {
+        sp(c).edit().putString(K_LIVE_VOICE, voice == null ? "" : voice).apply();
     }
+
 
     // ------------------------------------------------------------- buddy name
 
@@ -906,24 +718,6 @@ public final class Prefs {
         sp(c).edit().putInt(K_NIGHT_MODE, mode).apply();
     }
 
-    // ------------------------------------------------- talk mode (v0.9.5 C)
-
-    /**
-     * The Talk mode (Normal / Quiz / Q&A), remembered across Talk
-     * sessions. Out-of-range values (e.g. from a hand-edited backup)
-     * fall back to Normal.
-     */
-    public static int getTalkType(Context c) {
-        int t = sp(c).getInt(K_TALK_TYPE, TALK_NORMAL);
-        if (t < TALK_NORMAL || t > TALK_QA) t = TALK_NORMAL;
-        return t;
-    }
-
-    public static void setTalkType(Context c, int type) {
-        if (type < TALK_NORMAL || type > TALK_QA) type = TALK_NORMAL;
-        sp(c).edit().putInt(K_TALK_TYPE, type).apply();
-    }
-
     // ------------------------------------------- accent colour (v0.9.5 C)
 
     /**
@@ -940,54 +734,6 @@ public final class Prefs {
     public static void setAccentIndex(Context c, int index) {
         if (index < 0 || index >= ACCENT_NAMES.length) index = 0;
         sp(c).edit().putInt(K_ACCENT, index).apply();
-    }
-
-    // -------------------------------------------- home banner (v0.9.5 C)
-
-    /** Home banner text (default "Time to study!"). */
-    public static String getBannerText(Context c) {
-        String t = sp(c).getString(K_BANNER_TEXT, "Time to study!");
-        if (t == null) return "Time to study!";
-        t = t.trim();
-        return t.isEmpty() ? "Time to study!" : t;
-    }
-
-    public static void setBannerText(Context c, String text) {
-        if (text == null) text = "";
-        text = text.trim();
-        if (text.length() > 40) text = text.substring(0, 40).trim();
-        sp(c).edit().putString(K_BANNER_TEXT, text).apply();
-    }
-
-    /** Home banner emoji (default "📚"). */
-    public static String getBannerEmoji(Context c) {
-        String e = sp(c).getString(K_BANNER_EMOJI, "📚");
-        if (e == null) return "📚";
-        e = e.trim();
-        return e.isEmpty() ? "📚" : e;
-    }
-
-    public static void setBannerEmoji(Context c, String emoji) {
-        if (emoji == null) emoji = "";
-        emoji = emoji.trim();
-        sp(c).edit().putString(K_BANNER_EMOJI, emoji.isEmpty() ? "📚" : emoji).apply();
-    }
-
-    /** Home banner colour index into BANNER_COLORS / BANNER_COLOR_NAMES. */
-    public static int getBannerColorIndex(Context c) {
-        int i = sp(c).getInt(K_BANNER_COLOR, 0);
-        if (i < 0 || i >= BANNER_COLORS.length) i = 0;
-        return i;
-    }
-
-    public static void setBannerColorIndex(Context c, int index) {
-        if (index < 0 || index >= BANNER_COLORS.length) index = 0;
-        sp(c).edit().putInt(K_BANNER_COLOR, index).apply();
-    }
-
-    /** The banner's background colour. */
-    public static int getBannerColor(Context c) {
-        return BANNER_COLORS[getBannerColorIndex(c)];
     }
 
     // ------------------------------------------------------- web app sharing
@@ -1037,15 +783,7 @@ public final class Prefs {
             o.put("model_agent", p.getString(K_MODEL_AGENT, "gemini-3.6-flash"));
             o.put("model_convo", p.getString(K_MODEL_CONVO, "gemini-3.5-flash-lite"));
             o.put("model_bg", p.getString(K_MODEL_BG, "gemini-3.5-flash-lite"));
-            o.put("tts_lang", p.getString(K_TTS_LANG, "hi"));
-            o.put("stt_lang", p.getString(K_STT_LANG, "hi"));
-            o.put("tts_voice", p.getString(K_TTS_VOICE, ""));
-            o.put("tts_rate", p.getFloat(K_TTS_RATE, 0.95f));
-            o.put("tts_pitch", p.getFloat(K_TTS_PITCH, -1f));
             o.put("memory_enabled", p.getBoolean(K_MEMORY_ON, true));
-            o.put("conv_mic", p.getBoolean(K_CONV_MIC, true));
-            o.put("conv_tts", p.getBoolean(K_CONV_TTS, true));
-            o.put("conv_stt", p.getBoolean(K_CONV_STT, true));
             o.put("reminder_on", p.getBoolean(K_REMINDER_ON, false));
             o.put("reminder_hour", p.getInt(K_REMINDER_HOUR, 19));
             o.put("reminder_min", p.getInt(K_REMINDER_MIN, 0));
@@ -1061,11 +799,9 @@ public final class Prefs {
             o.put("webapp_share", p.getInt(K_WEBAPP_SHARE, SHARE_ASK));
             o.put("buddy_name", p.getString(K_BUDDY_NAME, "Golu"));
             o.put("night_mode", p.getInt(K_NIGHT_MODE, NIGHT_LIGHT));
-            o.put("talk_type", p.getInt(K_TALK_TYPE, TALK_NORMAL));
-            o.put("banner_text", p.getString(K_BANNER_TEXT, "Time to study!"));
-            o.put("banner_emoji", p.getString(K_BANNER_EMOJI, "📚"));
-            o.put("banner_color", p.getInt(K_BANNER_COLOR, 0));
             o.put("accent", p.getInt(K_ACCENT, 0));
+            o.put("avatar_config", p.getString(K_AVATAR_CONFIG, ""));
+            o.put("live_voice", p.getString(K_LIVE_VOICE, ""));
             o.put("models_migrated_v31", p.getBoolean(K_MODELS_MIGRATED, false));
             o.put("skills_seeded", p.getBoolean(K_SKILLS_SEEDED, false));
             o.put("skills_seeded_v60", p.getBoolean(K_SKILLS_SEEDED_V60, false));
@@ -1098,15 +834,7 @@ public final class Prefs {
         if (o.has("model_agent")) e.putString(K_MODEL_AGENT, o.optString("model_agent", "gemini-3.6-flash"));
         if (o.has("model_convo")) e.putString(K_MODEL_CONVO, o.optString("model_convo", "gemini-3.5-flash-lite"));
         if (o.has("model_bg")) e.putString(K_MODEL_BG, o.optString("model_bg", "gemini-3.5-flash-lite"));
-        if (o.has("tts_lang")) e.putString(K_TTS_LANG, o.optString("tts_lang", "hi"));
-        if (o.has("stt_lang")) e.putString(K_STT_LANG, o.optString("stt_lang", "hi"));
-        if (o.has("tts_voice")) e.putString(K_TTS_VOICE, o.optString("tts_voice", ""));
-        if (o.has("tts_rate")) e.putFloat(K_TTS_RATE, (float) o.optDouble("tts_rate", 0.95));
-        if (o.has("tts_pitch")) e.putFloat(K_TTS_PITCH, (float) o.optDouble("tts_pitch", -1));
         if (o.has("memory_enabled")) e.putBoolean(K_MEMORY_ON, o.optBoolean("memory_enabled", true));
-        if (o.has("conv_mic")) e.putBoolean(K_CONV_MIC, o.optBoolean("conv_mic", true));
-        if (o.has("conv_tts")) e.putBoolean(K_CONV_TTS, o.optBoolean("conv_tts", true));
-        if (o.has("conv_stt")) e.putBoolean(K_CONV_STT, o.optBoolean("conv_stt", true));
         if (o.has("reminder_on")) e.putBoolean(K_REMINDER_ON, o.optBoolean("reminder_on", false));
         if (o.has("reminder_hour")) e.putInt(K_REMINDER_HOUR, o.optInt("reminder_hour", 19));
         if (o.has("reminder_min")) e.putInt(K_REMINDER_MIN, o.optInt("reminder_min", 0));
@@ -1130,11 +858,15 @@ public final class Prefs {
         if (o.has("webapp_share")) e.putInt(K_WEBAPP_SHARE, o.optInt("webapp_share", SHARE_ASK));
         if (o.has("buddy_name")) e.putString(K_BUDDY_NAME, o.optString("buddy_name", "Golu"));
         if (o.has("night_mode")) e.putInt(K_NIGHT_MODE, o.optInt("night_mode", NIGHT_LIGHT));
-        if (o.has("talk_type")) e.putInt(K_TALK_TYPE, o.optInt("talk_type", TALK_NORMAL));
-        if (o.has("banner_text")) e.putString(K_BANNER_TEXT, o.optString("banner_text", "Time to study!"));
-        if (o.has("banner_emoji")) e.putString(K_BANNER_EMOJI, o.optString("banner_emoji", "📚"));
-        if (o.has("banner_color")) e.putInt(K_BANNER_COLOR, o.optInt("banner_color", 0));
         if (o.has("accent")) e.putInt(K_ACCENT, o.optInt("accent", 0));
+        if (o.has("avatar_config")) {
+            e.putString(K_AVATAR_CONFIG, o.optString("avatar_config", ""));
+        } else if (o.has("palette") || o.has("gender") || o.has("outfit")) {
+            // a pre-v0.10.0 backup: drop any current avatar config so
+            // AvatarConfig re-migrates from the restored 2D look above
+            e.remove(K_AVATAR_CONFIG);
+        }
+        if (o.has("live_voice")) e.putString(K_LIVE_VOICE, o.optString("live_voice", ""));
         if (o.has("models_migrated_v31")) e.putBoolean(K_MODELS_MIGRATED, o.optBoolean("models_migrated_v31", false));
         if (o.has("skills_seeded")) e.putBoolean(K_SKILLS_SEEDED, o.optBoolean("skills_seeded", false));
         if (o.has("skills_seeded_v60")) e.putBoolean(K_SKILLS_SEEDED_V60, o.optBoolean("skills_seeded_v60", false));

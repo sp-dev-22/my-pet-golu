@@ -32,6 +32,12 @@ import java.util.List;
  * Asker, Web App Maker) are auto-saved to the Library and shown as
  * compact cards - tap one to read it in the reader (or to play it, for
  * web apps). No voice here - AI voice is always OFF in agent chats.
+ *
+ * The 3D avatar sits above the messages (v0.10.0) and is edited by
+ * asking in the chat itself - a local Hindi/Hinglish/English parser
+ * catches common edits instantly, and the model's [AVATAR: {...}]
+ * marker (see AvatarConfig.markerInstruction) covers the rest. The
+ * marker is stripped before the reply is displayed or saved.
  */
 public class ChatActivity extends Activity {
 
@@ -50,6 +56,8 @@ public class ChatActivity extends Activity {
     private TextView skillBtn;
     private TextView apiBtn;
     private TextView statusView;
+    private Avatar3DView avatar;
+    private TextView avatarNameView;
     private EditText input;
     private TextView sendBtn;
     private TextView attachChip;
@@ -120,6 +128,36 @@ public class ChatActivity extends Activity {
         });
         bar.addView(apiBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
+
+        // 3D avatar strip: the buddy, visible in every chat. Edited by
+        // asking here (or in Talk Live) - there is no settings panel.
+        LinearLayout avatarStrip = new LinearLayout(this);
+        avatarStrip.setOrientation(LinearLayout.HORIZONTAL);
+        avatarStrip.setGravity(Gravity.CENTER_VERTICAL);
+        avatarStrip.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
+                Ui.dp(this, 10), Ui.dp(this, 2));
+        avatar = new Avatar3DView(this);
+        avatarStrip.addView(avatar, new LinearLayout.LayoutParams(
+                Ui.dp(this, 104), Ui.dp(this, 104)));
+        LinearLayout avatarText = new LinearLayout(this);
+        avatarText.setOrientation(LinearLayout.VERTICAL);
+        avatarNameView = new TextView(this);
+        avatarNameView.setText(Prefs.getBuddyName(this));
+        avatarNameView.setTextSize(16f);
+        avatarNameView.setTypeface(Typeface.DEFAULT_BOLD);
+        avatarNameView.setTextColor(Ui.INK);
+        avatarText.addView(avatarNameView, Ui.matchWrap());
+        TextView avatarHint = new TextView(this);
+        avatarHint.setText("Mera look badalna ho to bas bol do - "
+                + "\"baal neele kar do\", \"topi pehna do\"");
+        avatarHint.setTextSize(12f);
+        avatarHint.setTextColor(Ui.MUTED);
+        avatarText.addView(avatarHint, Ui.matchWrap());
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        atLp.leftMargin = Ui.dp(this, 8);
+        avatarStrip.addView(avatarText, atLp);
+        root.addView(avatarStrip, Ui.matchWrap());
 
         // thinking status
         statusView = new TextView(this);
@@ -291,6 +329,13 @@ public class ChatActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (avatar != null) {
+            avatar.onResume();
+            avatar.refreshFromPrefs();
+        }
+        if (avatarNameView != null) {
+            avatarNameView.setText(Prefs.getBuddyName(this));
+        }
         AppDb.Chat fresh = db.getChat(chatId);
         if (fresh == null) {
             finish();
@@ -299,6 +344,12 @@ public class ChatActivity extends Activity {
         chat = fresh;
         refreshHeader();
         refreshMessages();
+    }
+
+    @Override
+    protected void onPause() {
+        if (avatar != null) avatar.onPause();
+        super.onPause();
     }
 
     // ------------------------------------------------------------------ header
@@ -698,7 +749,29 @@ public class ChatActivity extends Activity {
         busy = b;
         sendBtn.setEnabled(!b);
         sendBtn.setBackground(Ui.pill(this, b ? Ui.MUTED : Ui.ACCENT, 0, 14));
+        statusView.setText(Prefs.getBuddyName(this) + " is thinking...");
         statusView.setVisibility(b ? View.VISIBLE : View.GONE);
+        if (avatar != null) {
+            avatar.setState(b ? Avatar3DView.STATE_THINKING
+                    : Avatar3DView.STATE_IDLE);
+        }
+    }
+
+    /** After an avatar edit: refresh the visible avatar + name + hint. */
+    private void onAvatarEdited(String summary) {
+        if (avatar != null) {
+            avatar.refreshFromPrefs();
+            avatar.celebrate();
+        }
+        if (avatarNameView != null) {
+            avatarNameView.setText(Prefs.getBuddyName(this));
+        }
+        if (input != null) {
+            input.setHint("Ask " + Prefs.getBuddyName(this) + "...");
+        }
+        if (summary != null && !summary.isEmpty()) {
+            Ui.toast(this, "Avatar updated: " + summary);
+        }
     }
 
     private void onSend() {
@@ -734,7 +807,33 @@ public class ChatActivity extends Activity {
                               final List<AppDb.Msg> history,
                               final boolean storeUserMessage) {
         if (busy) return;
+        // Avatar edit asked in chat: apply common edits instantly with
+        // the local parser (the model's [AVATAR:] marker is the backup
+        // for anything it misses). Fresh sends only - edits/regenerates
+        // of an old message must not restyle the buddy again.
+        String localAvatarSummary = "";
+        if (storeUserMessage) {
+            JSONObject localEdit = AvatarConfig.parseLocalEdit(sendText);
+            if (localEdit != null) {
+                localAvatarSummary = AvatarConfig.applyEdit(this, localEdit);
+                if (!localAvatarSummary.isEmpty()) {
+                    onAvatarEdited(localAvatarSummary);
+                }
+            }
+        }
         if (!Prefs.hasApiKey(this)) {
+            if (!localAvatarSummary.isEmpty()) {
+                // the edit already worked - answer locally, no key needed
+                db.addMessage(chatId, AppDb.ROLE_USER, storedText, "text");
+                Stats.recordStudyDay(this);
+                db.addMessage(chatId, AppDb.ROLE_AI,
+                        "Ho gaya! " + localAvatarSummary
+                                + ". Kaisa laga mera naya look?", "text");
+                clearAttachments();
+                refreshMessages();
+                scrollToBottom();
+                return;
+            }
             Ui.toast(this, "Add your Gemini API key in Settings");
             startActivity(new Intent(this, SettingsActivity.class));
             return;
@@ -797,8 +896,19 @@ public class ChatActivity extends Activity {
                                 new GeminiClient.Callback() {
                                     @Override
                                     public void onOk(String reply) {
+                                        // [AVATAR:] first: apply the edit,
+                                        // never display/save the marker
+                                        AvatarConfig.MarkerParse avatarParsed =
+                                                AvatarConfig.extractMarker(reply);
+                                        if (avatarParsed.edit != null) {
+                                            String avatarSummary = AvatarConfig.applyEdit(
+                                                    ChatActivity.this, avatarParsed.edit);
+                                            if (!avatarSummary.isEmpty()) {
+                                                onAvatarEdited(avatarSummary);
+                                            }
+                                        }
                                         Skills.ReminderParse remParsed =
-                                                Skills.extractReminders(reply);
+                                                Skills.extractReminders(avatarParsed.cleaned);
                                         Skills.MemoryParse parsed =
                                                 Skills.extractMemories(remParsed.cleaned);
                                         String clean = parsed.cleaned;
@@ -812,6 +922,18 @@ public class ChatActivity extends Activity {
                                         refreshMessages();
                                         scrollToBottom();
                                         setBusy(false);
+                                        if (avatar != null) {
+                                            avatar.setState(Avatar3DView.STATE_SPEAKING);
+                                            avatar.postDelayed(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    if (!busy) {
+                                                        avatar.setState(
+                                                                Avatar3DView.STATE_IDLE);
+                                                    }
+                                                }
+                                            }, 1800);
+                                        }
                                         if (saved) Ui.toast(ChatActivity.this, "Saved to Library");
                                         if (remembered > 0) {
                                             Ui.toast(ChatActivity.this, remembered == 1

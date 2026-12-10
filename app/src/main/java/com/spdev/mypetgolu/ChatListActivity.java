@@ -34,6 +34,8 @@ public class ChatListActivity extends Activity {
     private ListView listView;
     private ChatAdapter adapter;
     private EditText searchBox;
+    private Avatar3DView avatar;
+    private TextView greetingView;
     private boolean destroyed = false;
 
     @Override
@@ -83,6 +85,26 @@ public class ChatListActivity extends Activity {
         });
         bar.addView(newBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
+
+        // 3D avatar header (v0.10.0): the buddy greets you here too;
+        // his look is edited by asking in a chat or in Talk Live.
+        LinearLayout avatarStrip = new LinearLayout(this);
+        avatarStrip.setOrientation(LinearLayout.HORIZONTAL);
+        avatarStrip.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        avatarStrip.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
+                Ui.dp(this, 10), Ui.dp(this, 2));
+        avatar = new Avatar3DView(this);
+        avatarStrip.addView(avatar, new LinearLayout.LayoutParams(
+                Ui.dp(this, 88), Ui.dp(this, 88)));
+        greetingView = new TextView(this);
+        greetingView.setTextSize(15f);
+        greetingView.setTypeface(Typeface.DEFAULT_BOLD);
+        greetingView.setTextColor(Ui.INK);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gLp.leftMargin = Ui.dp(this, 8);
+        avatarStrip.addView(greetingView, gLp);
+        root.addView(avatarStrip, Ui.matchWrap());
 
         // search field
         searchBox = Ui.searchBox(this);
@@ -148,7 +170,21 @@ public class ChatListActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (avatar != null) {
+            avatar.onResume();
+            avatar.refreshFromPrefs();
+        }
+        if (greetingView != null) {
+            greetingView.setText("Namaste! Main " + Prefs.getBuddyName(this)
+                    + " hoon.\nKis topic par baat karein?");
+        }
         refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        if (avatar != null) avatar.onPause();
+        super.onPause();
     }
 
     @Override

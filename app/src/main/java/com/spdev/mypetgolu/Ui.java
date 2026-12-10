@@ -37,9 +37,7 @@ public final class Ui {
     // activity instance. Toggling night mode in Settings recreates
     // Settings at once; every other screen picks the new palette up
     // the next time it is started (MainActivity also recreates itself
-    // from onResume if it comes back with a stale palette). The only
-    // per-draw read is PetView's scene background, which asks
-    // Ui.isNight() directly.
+    // from onResume if it comes back with a stale palette).
 
     // Light palette: the original warm Golu theme (unchanged values,
     // so Light mode looks exactly as before this change).

@@ -305,8 +305,8 @@ public final class Skills {
 
     // ------------------------------------------------------- memory markers
     // The AI writes durable facts it should remember as [MEMORY: fact]
-    // markers (see defaultPrompt). Both Chat and Talk strip them with the
-    // one helper below, so the two never drift apart.
+    // markers (see defaultPrompt). Chat strips them with the one helper
+    // below (Talk is voice-only Live now and uses function calling).
 
     /**
      * One complete [MEMORY: fact] marker on a single line. The fact may
@@ -370,7 +370,7 @@ public final class Skills {
 
     // ----------------------------------------------------- reminder markers
     // The AI writes reminders it should set as [REMINDER: YYYY-MM-DD HH:mm
-    // | text] markers (see defaultPrompt). Both Chat and Talk strip them
+    // | text] markers (see defaultPrompt). Chat strips them
     // with the one helper below, so the two never drift apart - same
     // pattern as the [MEMORY:] markers above.
 
@@ -594,7 +594,7 @@ public final class Skills {
             base = base.replaceAll("(?<!window\\.)Golu",
                     java.util.regex.Matcher.quoteReplacement(buddy));
         }
-        if (c != null && Prefs.getGender(c) == 1) {
+        if (c != null && AvatarConfig.load(c).isGirl()) {
             base = base + "\nYou are a girl. Speak in the first person as a friendly girl: "
                     + "in Hindi or Hinglish use feminine forms (for example \"main karti hoon\", "
                     + "\"main gayi thi\"), and in English use a warm, friendly girl's tone.";
@@ -633,6 +633,10 @@ public final class Skills {
                             java.util.Locale.US);
             df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
             base = base + "\nToday is " + df.format(new java.util.Date()) + " IST.";
+            // v0.10.0: the 3D avatar is edited by asking - teach the
+            // model the [AVATAR:] marker (stripped before display/save
+            // by ChatActivity, same as [MEMORY:]/[REMINDER:]).
+            if (c != null) base = base + AvatarConfig.markerInstruction(c);
         }
         return base;
     }
