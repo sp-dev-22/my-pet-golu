@@ -203,10 +203,14 @@ public final class BuddyActions {
         }
     }
 
-    private static JSONObject result(boolean ok, String summary) throws Exception {
+    private static JSONObject result(boolean ok, String summary) {
         JSONObject r = new JSONObject();
-        r.put("ok", ok);
-        r.put("result", summary);
+        try {
+            r.put("ok", ok);
+            r.put("result", summary);
+        } catch (Exception ignored) {
+            // JSONObject.put with these types cannot fail in practice.
+        }
         return r;
     }
 
