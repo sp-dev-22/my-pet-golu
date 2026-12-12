@@ -280,8 +280,10 @@ public final class BuddyActions {
         if ("accent_color".equals(s) || "accent".equals(s)) {
             int idx = accentIndex(vl);
             if (idx < 0) return null;
-            Prefs.setAccentIndex(ctx, idx);
-            return "Accent colour is now " + Prefs.ACCENT_NAMES[idx]
+            // v0.12.0: accent picker removed; map to the matching theme.
+            String[] themes = {ThemeWallpaper.NONE, "forest", "ocean", "lavender"};
+            ThemeWallpaper.setGlobalTheme(ctx, themes[idx]);
+            return "Theme is now " + ThemeWallpaper.byId(themes[idx]).name
                     + " (screens pick it up when reopened).";
         }
         if ("night_mode".equals(s) || "theme".equals(s)) {
