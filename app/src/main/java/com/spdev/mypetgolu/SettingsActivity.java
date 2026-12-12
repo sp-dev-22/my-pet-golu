@@ -244,30 +244,30 @@ public class SettingsActivity extends Activity {
                 + "helpers always use the default key. Keys are included in "
                 + "backups - keep backup files private."));
 
-        // ---------------------------------------------------------------- models
-        body.addView(Ui.section(this, "Models"));
-        body.addView(row("Agent model", Prefs.getAgentModel(this), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickModel(0);
-            }
-        }));
-        body.addView(row("Delegate model", Prefs.getDelegateModel(this), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickModel(1);
-            }
-        }));
-        body.addView(row("Helper model", Prefs.getBackgroundModel(this), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickModel(2);
-            }
-        }));
-        body.addView(note("Talk itself is Gemini Live ("
-                + GeminiLiveClient.LIVE_MODEL + "). The delegate model does the "
-                + "bigger study tasks " + Prefs.getBuddyName(this)
-                + " hands over during a live talk - quizzes, notes, long answers."));
+        // ------------------------------------------------- per-task AI models
+        // v0.12.0: every job gets its own model + API key pick.
+        body.addView(Ui.section(this, "AI models (per task)"));
+        for (int i = 0; i < Prefs.TASK_IDS.length; i++) {
+            final String task = Prefs.TASK_IDS[i];
+            final String label = Prefs.TASK_LABELS[i];
+            body.addView(row(label + " model", Prefs.getTaskModel(this, task),
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            pickTaskModel(task, label);
+                        }
+                    }));
+            body.addView(row(label + " API key", taskApiLabel(task),
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            pickTaskApi(task, label);
+                        }
+                    }));
+        }
+        body.addView(note("Each task uses its own model and API key. "
+                + "Live needs a Live-capable model (default "
+                + GeminiLiveClient.LIVE_MODEL + "). Library Manager and "
+                + "Files Manager AI read TITLES only, never file contents. "
+                + "A chat can still override its own model/API from its header."));
 
         body.addView(Ui.section(this, "Saved models"));
         final List<String> saved = Prefs.getSavedModels(this);
@@ -300,17 +300,18 @@ public class SettingsActivity extends Activity {
                         pickNightMode();
                     }
                 }));
-        body.addView(row("Accent colour", Prefs.ACCENT_NAMES[Prefs.getAccentIndex(this)],
+        body.addView(row("Themes & wallpapers",
+                ThemeWallpaper.byId(ThemeWallpaper.globalThemeId(this)).name,
                 new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        pickAccent();
+                    @Override public void onClick(View v) {
+                        startActivity(new Intent(SettingsActivity.this,
+                                ThemesActivity.class));
                     }
                 }));
         body.addView(note("Dark uses warm dark colours. System follows your phone's "
-                + "dark mode. This screen changes at once; other screens change "
-                + "the next time you open them. The accent colour tints buttons "
-                + "and chips in both light and dark mode."));
+                + "dark mode. Colours now come from themes/wallpapers "
+                + "(Home > Themes, with mini previews) - the old accent "
+                + "colour picker is removed."));
 
 
         // --------------------------------------------------------- jarvis logo
@@ -353,6 +354,50 @@ public class SettingsActivity extends Activity {
         body.addView(note("The logo sits at the very top of Chats, Talk, Live "
                 + "and Play. You can also just ask: \"logo ka colour neela kar "
                 + "do\", \"animation band karo\", \"orbit style lagao\"."));
+
+        // --------------------------------------- schedule system instructions
+        body.addView(Ui.section(this, "Scheduled messages - AI instructions"));
+        final boolean customInstr = !Prefs.getScheduleInstructions(this).isEmpty();
+        body.addView(note((customInstr ? "Custom instructions are active:\n\n"
+                : "Default instructions:\n\n")
+                + ScheduleStore.effectiveScheduleInstructions(this)));
+        TextView editInstrBtn = Ui.button(this, "Edit instructions", Ui.ACCENT);
+        editInstrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ui.longInput(SettingsActivity.this,
+                        "Schedule system instructions",
+                        "Instructions for composing scheduled messages",
+                        ScheduleStore.effectiveScheduleInstructions(
+                                SettingsActivity.this),
+                        new Ui.InputCallback() {
+                            @Override public void onInput(String text) {
+                                Prefs.setScheduleInstructions(
+                                        SettingsActivity.this, text);
+                                Ui.toast(SettingsActivity.this,
+                                        "Instructions saved");
+                                refresh();
+                            }
+                        });
+            }
+        });
+        body.addView(withBottomMargin(editInstrBtn));
+        if (customInstr) {
+            TextView resetInstrBtn = Ui.button(this,
+                    "Reset to default instructions", Ui.BLUE);
+            resetInstrBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Prefs.setScheduleInstructions(SettingsActivity.this, "");
+                    Ui.toast(SettingsActivity.this, "Default instructions restored");
+                    refresh();
+                }
+            });
+            body.addView(withBottomMargin(resetInstrBtn));
+        }
+        body.addView(note("When you ask Golu to schedule a message, it "
+                + "composes the final message itself using these "
+                + "instructions - it must not copy your instruction. "
+                + "Manual schedules (Home > Schedules) are delivered "
+                + "exactly as you type them."));
 
         // -------------------------------------------------------------- web apps
         body.addView(Ui.section(this, "Web apps"));
@@ -499,19 +544,24 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.11.1 - your study buddy.\n\n"
-                + "What's new: phone-test fixes. Chat header is two lines "
-                + "(title, then model/skill/API chips) and long titles "
-                + "ellipsise instead of wrapping. Empty chats keep the "
-                + "message box pinned to the bottom. The Jarvis logo "
-                + "strip is at the very top on Chat, Talk, Live and Play, "
-                + "full width, never under the header. Voice notes get a "
-                + "note icon to show/hide text; long-press opens copy/"
-                + "delete. Live voice is much louder (media/speaker "
-                + "routing + soft gain). Play has no default quiz - pick "
-                + "a premade quiz from the Library. Reminders and "
-                + "scheduled messages moved out of Settings: Schedules "
-                + "has its own Home button.\n\n"
+        body.addView(note("Golu Study Buddy 0.12.0 - your study buddy.
+
+"
+                + "What's new: Themes screen (Home > Themes) with mini "
+                + "live previews replaces the accent picker; preset "
+                + "colour wallpapers per chat (palette button in the "
+                + "chat header), new-chat default, Talk, Live and Play, "
+                + "with colours derived from the wallpaper. Status bar "
+                + "matches the theme. Stats, Doubts and Revision moved "
+                + "to Home. Per-task AI model + API key for Chats, Talk, "
+                + "Live, Memory Builder, Library Manager and the new "
+                + "Files Manager AI (titles only, never contents). "
+                + "Schedule system instructions are shown here and can "
+                + "be edited or reset. Live is louder with a volume "
+                + "slider and barge-in; Play mic is tap-to-speak with a "
+                + "listen on/off toggle.
+
+"
                 + "Chats, library, files and memory stay on your device; only "
                 + "your messages, attached files and live voice go to Gemini."));
     }
@@ -626,28 +676,61 @@ public class SettingsActivity extends Activity {
         return r;
     }
 
-    /** which: 0 agent, 1 delegate (Talk Live tasks), 2 background */
-    private void pickModel(final int which) {
-        final List<String> models = Prefs.getSavedModels(this);
-        String[] items = models.toArray(new String[models.size()]);
-        String current;
-        if (which == 1) current = Prefs.getDelegateModel(this);
-        else if (which == 2) current = Prefs.getBackgroundModel(this);
-        else current = Prefs.getAgentModel(this);
-        int checked = models.indexOf(current);
-        if (checked < 0) checked = 0;
-        Ui.singleChoice(this, "Pick a model", items, checked, new Ui.ChoiceCallback() {
-            @Override
-            public void onChoice(int index) {
-                String model = models.get(index);
-                if (which == 1) Prefs.setDelegateModel(SettingsActivity.this, model);
-                else if (which == 2) Prefs.setBackgroundModel(SettingsActivity.this, model);
-                else Prefs.setAgentModel(SettingsActivity.this, model);
-                refresh();
+    private String taskApiLabel(String task) {
+        String id = Prefs.getTaskApiKeyId(this, task);
+        if (!id.isEmpty()) {
+            for (Prefs.ApiKey k : Prefs.getApiKeys(this)) {
+                if (k.id.equals(id)) return k.label;
             }
-        });
+        }
+        return "Default key";
     }
 
+    private void pickTaskModel(final String task, String label) {
+        final java.util.List<String> models =
+                new java.util.ArrayList<>(Prefs.getSavedModels(this));
+        if (Prefs.TASK_LIVE.equals(task)
+                && !models.contains(GeminiLiveClient.LIVE_MODEL)) {
+            models.add(0, GeminiLiveClient.LIVE_MODEL);
+        }
+        String[] items = models.toArray(new String[models.size()]);
+        int checked = models.indexOf(Prefs.getTaskModel(this, task));
+        if (checked < 0) checked = 0;
+        Ui.singleChoice(this, label + " model", items, checked,
+                new Ui.ChoiceCallback() {
+                    @Override
+                    public void onChoice(int index) {
+                        Prefs.setTaskModel(SettingsActivity.this, task,
+                                models.get(index));
+                        refresh();
+                    }
+                });
+    }
+
+    private void pickTaskApi(final String task, String label) {
+        final List<Prefs.ApiKey> keys = Prefs.getApiKeys(this);
+        if (keys.isEmpty()) {
+            Ui.toast(this, "Add an API key first");
+            return;
+        }
+        String[] items = new String[keys.size() + 1];
+        items[0] = "Default key";
+        int checked = 0;
+        String cur = Prefs.getTaskApiKeyId(this, task);
+        for (int i = 0; i < keys.size(); i++) {
+            items[i + 1] = keys.get(i).label + "  " + Prefs.maskKey(keys.get(i).key);
+            if (keys.get(i).id.equals(cur)) checked = i + 1;
+        }
+        Ui.singleChoice(this, label + " API key", items, checked,
+                new Ui.ChoiceCallback() {
+                    @Override
+                    public void onChoice(int index) {
+                        Prefs.setTaskApiKeyId(SettingsActivity.this, task,
+                                index == 0 ? "" : keys.get(index - 1).id);
+                        refresh();
+                    }
+                });
+    }
 
     private static String logoStyleLabel(String style) {
         for (int i = 0; i < LogoConfig.STYLE_KEYS.length; i++) {
@@ -755,23 +838,6 @@ public class SettingsActivity extends Activity {
         if (mode == Prefs.NIGHT_DARK) return "Dark";
         if (mode == Prefs.NIGHT_SYSTEM) return "System";
         return "Light";
-    }
-
-    /** Accent colour: Orange (the old look), Green, Blue or Purple. */
-    private void pickAccent() {
-        Ui.singleChoice(this, "Accent colour", Prefs.ACCENT_NAMES,
-                Prefs.getAccentIndex(this), new Ui.ChoiceCallback() {
-                    @Override
-                    public void onChoice(int index) {
-                        if (index == Prefs.getAccentIndex(SettingsActivity.this)) return;
-                        Prefs.setAccentIndex(SettingsActivity.this, index);
-                        Ui.toast(SettingsActivity.this,
-                                "Accent colour: " + Prefs.ACCENT_NAMES[index]);
-                        // Recreate so this screen rebuilds in the new
-                        // accent at once (same as night mode above).
-                        recreate();
-                    }
-                });
     }
 
     /** Web app results: ask each time, always share, or never share. */

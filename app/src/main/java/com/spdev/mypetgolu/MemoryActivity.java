@@ -37,8 +37,12 @@ public class MemoryActivity extends Activity {
     private static final String SUGGEST_SYSTEM =
             "You are a memory assistant. Read the chat and extract up to 5 short facts "
                     + "about the student (name, subjects, exam, goals, likes). Reply ONLY with "
-                    + "one fact per line, each starting with '- '. If nothing worth remembering, "
-                    + "reply with nothing.";
+                    + "one fact per line, each starting with '- '. Never repeat a fact that is "
+                    + "already remembered (they are listed after the chat), never repeat the "
+                    + "same fact twice in different words or languages, and do not rephrase an "
+                    + "already-remembered fact as if it were new - only genuinely new facts, or "
+                    + "a clearly fuller version of an old one. If nothing new is worth "
+                    + "remembering, reply with nothing.";
 
     private AppDb db;
     private List<AppDb.Fact> facts;
@@ -87,8 +91,13 @@ public class MemoryActivity extends Activity {
                         "", new Ui.InputCallback() {
                             @Override
                             public void onInput(String text) {
-                                if (text == null || text.isEmpty()) return;
-                                db.addMemory(text);
+                                if (text == null || text.trim().isEmpty()) return;
+                                AppDb.MemoryAddResult r = db.addMemoryDeduped(text);
+                                Ui.toast(MemoryActivity.this, r.added
+                                        ? "Fact saved to memory"
+                                        : r.merged
+                                        ? "Updated the fact already in memory"
+                                        : "Already in memory - not added again");
                                 refresh();
                             }
                         });
@@ -241,6 +250,9 @@ public class MemoryActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                // Merge duplicates older builds already stored
+                // (normalized/variant comparison); 0 once clean.
+                final int dupesRemoved = db.dedupeExistingMemory();
                 final List<AppDb.Fact> loaded = db.listMemory();
                 runOnUiThread(new Runnable() {
                     @Override
@@ -248,6 +260,12 @@ public class MemoryActivity extends Activity {
                         if (destroyed) return;
                         facts = loaded;
                         adapter.notifyDataSetChanged();
+                        if (dupesRemoved > 0) {
+                            Ui.toast(MemoryActivity.this,
+                                    dupesRemoved + " duplicate memor"
+                                            + (dupesRemoved == 1 ? "y" : "ies")
+                                            + " merged");
+                        }
                     }
                 });
             }
@@ -255,7 +273,8 @@ public class MemoryActivity extends Activity {
     }
 
     private void onSuggest() {
-        if (!Prefs.hasApiKey(this)) {
+        String taskKey = Prefs.getTaskApiKey(this, Prefs.TASK_MEMORY);
+        if (taskKey == null || taskKey.trim().isEmpty()) {
             Ui.toast(this, "Add your Gemini API key in Settings");
             startActivity(new Intent(this, SettingsActivity.class));
             return;
@@ -295,6 +314,18 @@ public class MemoryActivity extends Activity {
                 if (chatText.length() > 6000) {
                     chatText = chatText.substring(chatText.length() - 6000);
                 }
+                // Tell the builder what is already remembered so it
+                // does not suggest the same facts again (the local
+                // dedupe in AppDb is the backstop, not the only line).
+                List<AppDb.Fact> known = db.listMemory();
+                if (!known.isEmpty()) {
+                    StringBuilder kb = new StringBuilder(chatText);
+                    kb.append("\n[Already remembered - do not repeat these]\n");
+                    for (AppDb.Fact f : known) {
+                        kb.append("- ").append(f.fact).append('\n');
+                    }
+                    chatText = kb.toString();
+                }
                 final String text = chatText;
                 final boolean empty = all.isEmpty();
                 runOnUiThread(new Runnable() {
@@ -309,8 +340,11 @@ public class MemoryActivity extends Activity {
                                             + " first!");
                             return;
                         }
-                        GeminiClient.generateSimple(Prefs.getApiKey(MemoryActivity.this),
-                                Prefs.getBackgroundModel(MemoryActivity.this),
+                        GeminiClient.generateSimple(
+                                Prefs.getTaskApiKey(MemoryActivity.this,
+                                        Prefs.TASK_MEMORY),
+                                Prefs.getTaskModel(MemoryActivity.this,
+                                        Prefs.TASK_MEMORY),
                                 SUGGEST_SYSTEM, text, false, new GeminiClient.Callback() {
                                     @Override
                                     public void onOk(String reply) {
@@ -345,11 +379,40 @@ public class MemoryActivity extends Activity {
             }
         }
         if (lines.isEmpty()) {
-            Ui.toast(this, "Nothing worth remembering found");
+            Ui.toast(this, "Nothing new worth remembering found");
+            return;
+        }
+        // Split suggestions into genuinely new vs already known
+        // (normalized/variant comparison, duplicates within this
+        // batch included) so the dialog and its counts are honest
+        // before anything is saved.
+        final List<String> fresh = new ArrayList<>();
+        int alreadyKnown = 0;
+        for (String fact : lines) {
+            boolean dupe = db.hasMemory(fact);
+            if (!dupe) {
+                for (String kept : fresh) {
+                    if (AppDb.isSameMemoryFact(fact, kept)) {
+                        dupe = true;
+                        break;
+                    }
+                }
+            }
+            if (dupe) alreadyKnown++;
+            else fresh.add(fact);
+        }
+        if (fresh.isEmpty()) {
+            Ui.toast(this, "All " + lines.size()
+                    + " suggested fact(s) are already in memory - "
+                    + "nothing added");
             return;
         }
         StringBuilder b = new StringBuilder();
-        for (String fact : lines) b.append("- ").append(fact).append('\n');
+        for (String fact : fresh) b.append("- ").append(fact).append('\n');
+        if (alreadyKnown > 0) {
+            b.append('\n').append(alreadyKnown)
+                    .append(" suggestion(s) already in memory will be skipped.");
+        }
         TextView tv = new TextView(this);
         tv.setText(b.toString());
         tv.setTextSize(14f);
@@ -357,15 +420,37 @@ public class MemoryActivity extends Activity {
         tv.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
         ScrollView sv = new ScrollView(this);
         sv.addView(tv);
+        final int skippedKnown = alreadyKnown;
         new AlertDialog.Builder(this)
                 .setTitle("Suggested facts")
                 .setView(sv)
                 .setPositiveButton("Add all", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        for (String fact : lines) db.addMemory(fact);
-                        refresh();
-                        Ui.toast(MemoryActivity.this, "Facts saved to memory");
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                // Dedupe again at write time (stored
+                                // facts + within the batch) and report
+                                // the real added/merged/skipped counts.
+                                final AppDb.MemoryBatchResult r =
+                                        db.addMemoriesDeduped(fresh);
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (destroyed) return;
+                                        refresh();
+                                        Ui.toast(MemoryActivity.this,
+                                                r.added + " added"
+                                                        + (r.merged > 0
+                                                        ? ", " + r.merged + " merged/updated"
+                                                        : "")
+                                                        + ", " + (r.skipped + skippedKnown)
+                                                        + " already known (skipped)");
+                                    }
+                                });
+                            }
+                        }).start();
                     }
                 })
                 .setNegativeButton("Cancel", null)

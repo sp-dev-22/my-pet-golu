@@ -137,43 +137,7 @@ public class LibraryActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(portRow, Ui.matchWrap());
 
-        // study tools (v0.9.5 workstream B): Revision bank, Stats,
-        // Doubts bank - all read the shared review_items table
-        LinearLayout studyRow = new LinearLayout(this);
-        studyRow.setOrientation(LinearLayout.HORIZONTAL);
-        studyRow.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 2));
-        TextView revisionBtn = Ui.button(this, "Revision", Ui.GREEN);
-        revisionBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(LibraryActivity.this, ReviewActivity.class));
-            }
-        });
-        LinearLayout.LayoutParams revLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        revLp.rightMargin = Ui.dp(this, 6);
-        studyRow.addView(revisionBtn, revLp);
-        TextView statsBtn = Ui.button(this, "Stats", Ui.BLUE);
-        statsBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(LibraryActivity.this, StatsActivity.class));
-            }
-        });
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        stLp.rightMargin = Ui.dp(this, 6);
-        studyRow.addView(statsBtn, stLp);
-        TextView doubtsBtn = Ui.button(this, "Doubts", Ui.ACCENT);
-        doubtsBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(LibraryActivity.this, DoubtsActivity.class));
-            }
-        });
-        studyRow.addView(doubtsBtn, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(studyRow, Ui.matchWrap());
+        // v0.12.0: Revision/Stats/Doubts moved to Home.
 
         // kind filter chips
         HorizontalScrollView hsv = new HorizontalScrollView(this);
@@ -533,7 +497,7 @@ public class LibraryActivity extends Activity {
 
     private void requestManage(final List<AiDb.Item> unfiled) {
         StringBuilder sb = new StringBuilder();
-        sb.append("You organise a student's study library into folders.\n");
+        sb.append("You organise a student's study library into folders. TITLES ONLY: you are given item titles/kinds, never file contents.\n");
         sb.append("For each item below, suggest a short folder name (2-4 words, ");
         sb.append("e.g. \"Indian Polity\", \"Hindi Grammar\"). Group related items ");
         sb.append("in the same folder. Reply with ONLY a JSON array like ");
@@ -543,7 +507,7 @@ public class LibraryActivity extends Activity {
             sb.append(it.id).append(". [").append(AiDb.kindLabel(it.kind))
                     .append("] ").append(it.title).append("\n");
         }
-        GeminiClient.generateSimple(Prefs.getApiKey(this), Prefs.getBackgroundModel(this),
+        GeminiClient.generateSimple(Prefs.getTaskApiKey(this, Prefs.TASK_LIBRARY), Prefs.getTaskModel(this, Prefs.TASK_LIBRARY),
                 "You organise study material into folders. Reply with JSON only, no extra text.",
                 sb.toString(), true, new GeminiClient.Callback() {
                     @Override

@@ -709,6 +709,12 @@ public final class Skills {
             // model the [[LOGO:]] marker (stripped before display/save
             // by ChatActivity, same as [MEMORY:]/[REMINDER:]).
             if (c != null) base = base + LogoConfig.markerInstruction(c);
+            // v0.12.0: user-editable schedule composition instructions
+            // (Settings) reach every Chats model call.
+            if (c != null) {
+                base = base + "\n\nScheduled-message composition rules:\n"
+                        + ScheduleStore.effectiveScheduleInstructions(c);
+            }
         }
         return base;
     }

@@ -46,6 +46,80 @@ public final class ScheduleStore {
     private static final String PREFS = "golu_study";
     private static final String KEY = "scheduled_messages";
 
+    /**
+     * SharedPreferences key (in the same "golu_study" file Prefs uses)
+     * holding the user's custom scheduled-message system instructions.
+     * Empty/absent = use {@link #defaultScheduleInstructions()}. The
+     * Settings screen edits this key directly; every prompt that asks a
+     * model to create a scheduled message should embed
+     * {@link #effectiveScheduleInstructions(Context)}.
+     */
+    public static final String KEY_SCHEDULE_INSTRUCTIONS =
+            "schedule_system_instructions";
+
+    /**
+     * The built-in instructions telling a model how to write the text
+     * of an AI-scheduled message. Shown in Settings as the default the
+     * user can edit or reset to. The core rule: compose the FINAL
+     * message Golu will deliver at that time, in the user's language -
+     * never copy the user's instruction and never emit prompt/meta
+     * wording. {@link #cleanAiMessage} enforces this locally too, so
+     * even a custom instruction text that drops the rule cannot make
+     * a verbatim instruction get delivered.
+     */
+    public static String defaultScheduleInstructions() {
+        return "When you create a scheduled message, the text you provide "
+                + "must be the finished message YOU (Golu) will send to the "
+                + "student at that future time, composed by you as if that "
+                + "time has already arrived.\n"
+                + "- Write it in the student's own language and style "
+                + "(Hindi, Hinglish or English, matching how they asked).\n"
+                + "- Speak as Golu delivering the message then: greet them, "
+                + "name the topic, and ask whether it is done where that "
+                + "fits. Example: the student says 'kal subah 9 baje yaad "
+                + "dilana ki RRB form bharna hai' - the scheduled text is "
+                + "like 'Bhai! 9 baj gaye hain, RRB form bhar diya kya? "
+                + "Aapne isi samay yaad dilane ko bola tha.'\n"
+                + "- NEVER copy or paraphrase the student's instruction "
+                + "itself ('yaad dilana ki...', 'remind me to...', '5 baje "
+                + "message karna...'), and never include the date/time "
+                + "request wording.\n"
+                + "- NEVER write meta or prompt text: no labels like "
+                + "'Prompt for messages -', 'Scheduled message:', "
+                + "'Message:', no explanation of what you are doing, and "
+                + "do not wrap the message in quotes. Output only the "
+                + "message that should arrive.\n"
+                + "- Keep it short and natural (1-3 sentences). Include "
+                + "every concrete detail the student mentioned (form name, "
+                + "subject, chapter, place), but only as part of your "
+                + "delivered message.\n"
+                + "- Only exception: if the student explicitly dictates the "
+                + "exact wording to send later, use that dictated wording "
+                + "alone, without the instruction around it.";
+    }
+
+    /**
+     * The instructions in force: the user's custom text from
+     * {@link #KEY_SCHEDULE_INSTRUCTIONS} when set (non-blank), else
+     * {@link #defaultScheduleInstructions()}. Settings shows this for
+     * editing and resets by clearing the key back to empty.
+     */
+    public static String effectiveScheduleInstructions(Context c) {
+        if (c != null) {
+            try {
+                // Same "golu_study" file + key Settings writes via
+                // Prefs.setScheduleInstructions; empty means default.
+                String custom = Prefs.getScheduleInstructions(c);
+                if (custom != null && !custom.trim().isEmpty()) {
+                    return custom.trim();
+                }
+            } catch (Exception ignored) {
+                // unreadable prefs: fall through to the default
+            }
+        }
+        return defaultScheduleInstructions();
+    }
+
     /** Items missed by more than this while the phone was off are dropped. */
     private static final long MAX_LATE_MILLIS = 24L * 60L * 60L * 1000L;
 
@@ -159,38 +233,119 @@ public final class ScheduleStore {
      * Meta prefixes a model sometimes puts in front of the real message
      * ("Prompt for messages - ...", "Scheduled message: ..."). Only a
      * label at the very start, followed by a separator, is stripped -
-     * the same words inside a genuine message are left alone.
+     * the same words inside a genuine message are left alone. Leading
+     * markdown/bullet/numbering around the label is tolerated.
      */
     private static final Pattern META_PREFIX = Pattern.compile(
-            "^\\s*(?:prompt for (?:the )?messages?|message prompt|"
-                    + "scheduled message(?: text)?|message to (?:send|deliver)|"
-                    + "reminder text|delivery message|prompt|reminder|text|message)"
-                    + "\\s*[-:\\u2013\\u2014]\\s*",
+            "^\\s*(?:[-*\\u2022]\\s*)?(?:\\d{1,2}[.)]\\s*)?\\*{0,2}\\s*(?:"
+                    + "prompt for (?:the )?messages?|message prompt|"
+                    + "scheduled message(?: text| prompt)?|"
+                    + "message to (?:send|deliver)|message for (?:the )?(?:student|user)|"
+                    + "reminder (?:text|message|prompt)|delivery message|"
+                    + "system (?:prompt|instructions?|message)|"
+                    + "user(?:'s)? (?:instruction|request|message|prompt)|"
+                    + "student(?:'s)? (?:instruction|request|message)|"
+                    + "instruction|prompt|reminder|text|message)"
+                    + "\\*{0,2}\\s*[-:\\u2013\\u2014]\\s*",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Meta preamble with no separator: the model describing the task
+     * instead of writing the message ("The user wants me to remind
+     * them that...", "I will remind the student at 5..."). Whatever
+     * follows is treated as the topic and reframed, never delivered
+     * as-is.
+     */
+    private static final Pattern META_PREAMBLE = Pattern.compile(
+            "^\\s*(?:the (?:user|student) (?:wants|asked|said|is asking)"
+                    + "(?: me| you)?(?:\\s+(?:to|that))?\\s+"
+                    + "|i (?:will|shall|should|'ll) (?:remind|message|tell|ask)"
+                    + "(?:\\s+(?:the )?(?:user|student|him|her|them|you))?"
+                    + "(?:\\s+(?:at|on|in)\\s+\\S+(?:\\s+\\S+)?)?"
+                    + "(?:\\s+(?:that|to|about))?\\s+"
+                    + "|main (?:aapko|tumhe|tumko|use|unhe)?\\s*"
+                    + "(?:yaad dila (?:dunga|dungi)|message (?:karunga|bhejunga)"
+                    + "|bol dunga|bata dunga|pooch (?:lunga|lungi))"
+                    + "(?:\\s+ki)?\\s+"
+                    + ")",
             Pattern.CASE_INSENSITIVE);
 
     /** Instruction openers: the model echoing the user's request back. */
     private static final Pattern INSTRUCTION_PREFIX = Pattern.compile(
-            "^\\s*(?:please\\s+)?(?:"
+            "^\\s*(?:please\\s+)?(?:bhai[, ]\\s*)?(?:golu[, ]\\s*)?(?:"
                     + "remind (?:me|the student|the user|him|her)(?:\\s+(?:that|to|about))?\\s+"
-                    + "|yaad (?:dila(?:na| do| dena)?|dilao|kara(?:na| dena)?)\\s+(?:ki\\s+)?"
+                    + "|(?:mujhe|mujhko|mere ko|aapko|tumhe|tumko)\\s+"
+                    + "(?:yaad dila(?:na| do| dena)?|message (?:karna|bhejna|kar dena|bhej dena)"
+                    + "|bol(?:na| dena)|pooch(?:na| lena)|bata dena|remind kar(?:na| dena))"
+                    + "(?:\\s+ki)?\\s+"
+                    + "|yaad (?:dila(?:na| do| dena)?|dilao|kara(?:na| dena)?|rakhna)"
+                    + "\\s+(?:ki\\s+)?"
+                    + "|message (?:karna|bhejna|kar dena|bhej dena|kar do|bhej do)"
+                    + "\\s+(?:ki\\s+)?"
+                    + "|(?:bol|pooch|bata) (?:dena|lena|do)\\s+(?:ki\\s+)?"
+                    + "|remind kar(?:na| dena| do)\\s+(?:ki\\s+)?"
+                    + "|\\u092e\\u0941\\u091d\\u0947\\s+"
+                    + "(?:\\u092f\\u093e\\u0926 (?:\\u0926\\u093f\\u0932\\u093e\\u0928\\u093e"
+                    + "|\\u0926\\u093f\\u0932\\u093e \\u0926\\u0947\\u0928\\u093e"
+                    + "|\\u0926\\u093f\\u0932\\u093e \\u0926\\u094b)"
+                    + "|\\u092e\\u0948\\u0938\\u0947\\u091c (?:\\u0915\\u0930\\u0928\\u093e"
+                    + "|\\u092d\\u0947\\u091c\\u0928\\u093e)"
+                    + "|\\u092c\\u094b\\u0932\\u0928\\u093e|\\u092a\\u0942\\u091b\\u0928\\u093e)"
+                    + "\\s+(?:\\u0915\\u093f\\s+)?"
                     + "|\\u092f\\u093e\\u0926 (?:\\u0926\\u093f\\u0932\\u093e\\u0928\\u093e"
                     + "|\\u0926\\u093f\\u0932\\u093e \\u0926\\u094b"
+                    + "|\\u0926\\u093f\\u0932\\u093e \\u0926\\u0947\\u0928\\u093e"
                     + "|\\u0926\\u093f\\u0932\\u093e\\u0913)\\s+(?:\\u0915\\u093f\\s+)?"
                     + "|schedule (?:a )?(?:message|reminder)(?:\\s+(?:to|that|saying))?\\s+"
+                    + "|set (?:a )?(?:reminder|scheduled message)(?:\\s+(?:to|that|for))?\\s+"
+                    + "|(?:ask|tell|message) (?:me|the student|the user|him|her)"
+                    + "(?:\\s+(?:that|to|about))?\\s+"
                     + ")",
             Pattern.CASE_INSENSITIVE);
 
     /**
+     * Scheduling-imperative phrases ANYWHERE in the text: a verbatim
+     * echo usually puts the time first ("5 baje yaad dilana ki...",
+     * "kal subah mujhe message karna..."), so a prefix check alone
+     * misses it. A genuinely composed delivery message does not
+     * contain these request forms (its framing is past tense: "aapne
+     * yaad dilane ko bola tha", "you asked me to remind you").
+     */
+    private static final String[] INSTRUCTION_PHRASES = {
+            "yaad dilana", "yaad dila do", "yaad dila dena", "yaad dilao",
+            "yaad kara dena", "yaad karana", "remind me", "remind karna",
+            "remind kar dena", "message karna", "message bhejna",
+            "message kar dena", "message bhej dena", "msg karna",
+            "bol dena", "pooch lena", "poochna ki", "bata dena ki",
+            "schedule kar do", "schedule kar dena", "schedule karo",
+            "\u092f\u093e\u0926 \u0926\u093f\u0932\u093e\u0928\u093e",
+            "\u092f\u093e\u0926 \u0926\u093f\u0932\u093e \u0926\u0947\u0928\u093e",
+            "\u092f\u093e\u0926 \u0926\u093f\u0932\u093e \u0926\u094b",
+            "\u092e\u0948\u0938\u0947\u091c \u0915\u0930\u0928\u093e",
+            "\u092e\u0948\u0938\u0947\u091c \u092d\u0947\u091c\u0928\u093e",
+            "\u092c\u094b\u0932 \u0926\u0947\u0928\u093e",
+            "\u092a\u0942\u091b \u0932\u0947\u0928\u093e",
+            "\u092c\u0924\u093e \u0926\u0947\u0928\u093e",
+    };
+
+    /**
      * Guard for AI-scheduled text: strips known meta prefixes and a
      * whole-message quote wrapper, and reframes a bare echoed
-     * instruction ("Remind me to fill the RRB form", "yaad dilana ki
-     * RRB form bharna hai") into a composed delivery message. A message
-     * Golu actually composed passes through untouched. Returns "" for
-     * null/blank input.
+     * instruction ("Remind me to fill the RRB form", "5 baje yaad
+     * dilana ki RRB form bharna hai", "mujhe kal message karna ki...")
+     * into a composed delivery message. A message Golu actually
+     * composed passes through untouched. Returns "" only for
+     * null/blank or pure meta text with nothing to deliver; an
+     * instruction whose topic cannot be recovered falls back to the
+     * generic composed template rather than delivering the echo.
      */
     public static String cleanAiMessage(String text) {
         if (text == null) return "";
         String t = text.trim();
+        // Code fence around the whole thing is meta packaging too.
+        if (t.startsWith("```") && t.endsWith("```") && t.length() > 6) {
+            t = t.substring(3, t.length() - 3).trim();
+        }
         // Meta label(s) first, then the quote wrapper they often carry:
         //   Prompt for messages - "Bhai, form bhar diya?"
         for (int i = 0; i < 3; i++) {
@@ -203,27 +358,67 @@ public final class ScheduleStore {
         String stripped = META_PREFIX.matcher(t).replaceFirst("");
         if (!stripped.equals(t)) t = unwrapQuotes(stripped.trim());
         if (t.isEmpty()) return "";
+        if (looksComposed(t)) return t;
+
+        Matcher preamble = META_PREAMBLE.matcher(t);
+        if (preamble.find()) {
+            return composeFromTopic(t.substring(preamble.end()));
+        }
         Matcher instruction = INSTRUCTION_PREFIX.matcher(t);
         if (instruction.find()) {
-            String topic = unwrapQuotes(t.substring(instruction.end()).trim());
-            // "remind me at 5 to ..." leaves the time words in the topic;
-            // extractReminderText knows how to strip those.
-            topic = extractReminderText(topic);
-            if (!topic.isEmpty()) return composeDeliveryMessage(topic, 0L);
-            return "";
+            return composeFromTopic(t.substring(instruction.end()));
         }
-        // Verbatim echo with the time first ("5 baje yaad dilana ki RRB
-        // form bharna hai"): the instruction phrase is not at the start,
-        // so strip the scheduling words off the whole text instead.
+        // Verbatim echo with the time/topic first: the instruction
+        // phrase is not at the start, so strip the scheduling words
+        // off the whole text and compose from what is left.
         String lower = t.toLowerCase(Locale.US);
-        if (lower.contains("yaad dilana") || lower.contains("yaad dila do")
-                || lower.contains("remind me")
-                || t.contains("\u092f\u093e\u0926 \u0926\u093f\u0932\u093e\u0928\u093e")) {
-            String topic = extractReminderText(t);
-            if (!topic.isEmpty()) return composeDeliveryMessage(topic, 0L);
-            return "";
+        for (String phrase : INSTRUCTION_PHRASES) {
+            if (lower.contains(phrase) || t.contains(phrase)) {
+                return composeFromTopic(t);
+            }
         }
         return t;
+    }
+
+    /**
+     * Composes a delivery message from the topic buried in an echoed
+     * instruction/meta text. When no topic survives stripping, the
+     * generic composed template is used - the echo itself is never
+     * delivered.
+     */
+    private static String composeFromTopic(String rawTopic) {
+        String topic = unwrapQuotes(rawTopic == null ? "" : rawTopic.trim());
+        // The topic may itself carry a meta label or a second echo.
+        String stripped = META_PREFIX.matcher(topic).replaceFirst("");
+        if (!stripped.equals(topic)) topic = unwrapQuotes(stripped.trim());
+        topic = extractReminderText(topic);
+        if (topic.length() > 240) topic = topic.substring(0, 240).trim();
+        return composeDeliveryMessage(topic, 0L);
+    }
+
+    /**
+     * True when the text already reads as Golu speaking at delivery
+     * time (greeting + past-tense framing, or a done-yet question), so
+     * the guard must not mangle it even if it mentions reminding.
+     */
+    private static boolean looksComposed(String t) {
+        String lower = t.toLowerCase(Locale.US);
+        boolean framing = lower.contains("bola tha")
+                || lower.contains("you asked me")
+                || lower.contains("samay ho gaya")
+                || lower.contains("baj gaye")
+                || lower.contains("baj gaya")
+                || lower.contains("it's time")
+                || lower.contains("it is time")
+                || t.contains("\u092c\u094b\u0932\u093e \u0925\u093e")
+                || t.contains("\u0938\u092e\u092f \u0939\u094b \u0917\u092f\u093e");
+        if (!framing) return false;
+        return lower.startsWith("bhai") || lower.startsWith("hey")
+                || lower.startsWith("hello") || lower.startsWith("hi")
+                || t.startsWith("\u092d\u093e\u0908")
+                || lower.contains("kar liya kya")
+                || lower.contains("bhar diya kya")
+                || lower.contains("done?");
     }
 
     /** Removes one matching pair of quotes wrapping the WHOLE message. */
@@ -340,6 +535,18 @@ public final class ScheduleStore {
                     items.remove(i);
                     changed = true;
                 } else {
+                    // Items stored by older builds may still hold a
+                    // verbatim instruction; re-clean AI items so what
+                    // fires is a composed message. Manual items (and
+                    // pre-source unknown items, which may be manual)
+                    // are never rewritten.
+                    if ("ai".equals(item.source)) {
+                        String cleaned = cleanAiMessage(item.text);
+                        if (!cleaned.isEmpty() && !cleaned.equals(item.text)) {
+                            item.text = cleaned;
+                            changed = true;
+                        }
+                    }
                     toArm.add(item);
                 }
             }
@@ -381,6 +588,14 @@ public final class ScheduleStore {
         } catch (Exception e) {
             return false;
         }
+        // A backup from an older build may carry verbatim AI items;
+        // compose those on the way in. Manual text stays exact.
+        for (Item item : parsed) {
+            if ("ai".equals(item.source)) {
+                String cleaned = cleanAiMessage(item.text);
+                if (!cleaned.isEmpty()) item.text = cleaned;
+            }
+        }
         List<Item> old;
         synchronized (LOCK) {
             old = loadLocked(c);
@@ -416,6 +631,13 @@ public final class ScheduleStore {
                 if (items.get(i).id == id) {
                     Item item = items.remove(i);
                     saveLocked(c, items);
+                    // Last guard at delivery time: an AI item stored
+                    // verbatim by an older build is composed here, so
+                    // the echo can never reach the chat/notification.
+                    if ("ai".equals(item.source)) {
+                        String cleaned = cleanAiMessage(item.text);
+                        if (!cleaned.isEmpty()) item.text = cleaned;
+                    }
                     return item;
                 }
             }
@@ -610,9 +832,19 @@ public final class ScheduleStore {
         String[] removals = {
                 "(?i)\\b(remind me|remind|please|kindly)\\b",
                 "(?i)\\b(yaad dila dena|yaad dila do|yaad dilana|yaad dilao|"
-                        + "yaad dila|yaad karana|yaad kara dena|yaad rakhna|yaad)\\b",
-                "याद दिलाना|याद दिला देना|याद दिला दो|याद दिलाओ|याद करना|याद रखना|याद",
+                        + "yaad dila dunga|yaad dila dungi|yaad dila|yaad karana|"
+                        + "yaad kara dena|yaad rakhna|yaad)\\b",
+                "याद दिलाना|याद दिला देना|याद दिला दो|याद दिलाओ|याद दिला दूंगा|"
+                        + "याद करना|याद रखना|याद",
+                "(?i)\\b(message karna|message bhejna|message kar dena|"
+                        + "message bhej dena|message kar do|message bhej do|"
+                        + "msg karna|msg bhejna|bol dena|bolna|pooch lena|poochna|"
+                        + "bata dena|remind karna|remind kar dena|remind kar do)\\b",
+                "मैसेज करना|मैसेज भेजना|संदेश भेजना|बोल देना|बोलना|पूछ लेना|"
+                        + "पूछना|बता देना",
                 "(?i)\\b(schedule kar do|schedule kar dena|schedule karo|schedule)\\b",
+                "(?i)\\b(mujhe|mujhko|mere ko|aapko|tumhe|tumko|main)\\b",
+                "मुझे|मुझको|आपको|तुमको|मैं",
                 "(?i)\\b(kal|parso|aaj|tomorrow|today)\\b",
                 "कल|परसों|आज",
                 "(?i)\\b(subah|dopahar|shaam|sham|raat|morning|afternoon|evening|night|noon)\\b",
@@ -623,6 +855,7 @@ public final class ScheduleStore {
                 "(?i)\\b(\\d{1,2}|" + WORD_NUMBERS + ")(\\s*[:.]\\s*\\d{2})?\\s*(baje|am|pm|a\\.m\\.|p\\.m\\.)\\b",
                 "(\\d{1,2}|" + WORD_NUMBERS + ")\\s*बजे",
                 "(?i)\\b\\d{1,2}\\s*:\\s*\\d{2}\\b",
+                "(?i)\\bat\\s+\\d{1,2}(\\s*:\\s*\\d{2})?\\s*(am|pm)?\\b",
                 "(?i)\\b(in|at|to|ko|par|pe|bhai|golu)\\b",
                 "[,;:]+",
         };
@@ -630,6 +863,17 @@ public final class ScheduleStore {
             t = t.replaceAll(pattern, " ");
         }
         t = t.replaceAll("\\s+", " ").trim();
+        // Connectives left at the front by the stripped instruction
+        // ("...dilana ki RRB form", "...remind me that the form",
+        // "...ke baare mein poochna") are frame, not topic. Only the
+        // leading ones go - "form ki last date" inside stays intact.
+        t = t.replaceFirst("(?i)^(ki|that|to|about|ke baare mein|ke bare me|"
+                + "baare mein|bare me)\\s+", "");
+        t = t.replaceFirst("^(कि|के बारे में|बारे में)\\s+", "");
+        t = t.replaceAll("(?i)\\s+(ke baare mein|ke bare me|baare mein|"
+                + "bare me|about)$", "").trim();
+        t = t.replaceAll("\\s+(के बारे में|बारे में)$", "").trim();
+        t = t.replaceAll("(?i)\\s+(please|na|ok|okay)$", "").trim();
         // a leftover leading/trailing "hai" reads oddly on its own; keep the
         // sentence otherwise untouched
         if (t.equalsIgnoreCase("hai") || t.equalsIgnoreCase("h")) return "";

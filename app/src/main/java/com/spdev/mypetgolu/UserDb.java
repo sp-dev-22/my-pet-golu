@@ -237,6 +237,14 @@ public class UserDb extends SQLiteOpenHelper {
         }
     }
 
+    /** Moves a file row to another folder (bytes stay where they are). */
+    public void moveFileToFolder(long fileId, long folderId) {
+        ContentValues v = new ContentValues();
+        v.put("folder_id", folderId);
+        getWritableDatabase().update("files", v, "id=?",
+                new String[]{String.valueOf(fileId)});
+    }
+
     public void deleteFile(long id) {
         getWritableDatabase().delete("files", "id=?", new String[]{String.valueOf(id)});
     }

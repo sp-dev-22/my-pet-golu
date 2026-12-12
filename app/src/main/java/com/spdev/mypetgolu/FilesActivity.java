@@ -19,6 +19,9 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -157,6 +160,23 @@ public class FilesActivity extends Activity {
             }
         });
         root.addView(uploadBtn);
+
+        // v0.12.0 Files Manager AI: organises by TITLES ONLY - file
+        // contents are never read or sent to the AI.
+        TextView aiBtn = Ui.button(this, "AI Organise (titles only)", Ui.ACCENT);
+        LinearLayout.LayoutParams aiLp = Ui.matchWrap();
+        aiLp.leftMargin = Ui.dp(this, 10);
+        aiLp.rightMargin = Ui.dp(this, 10);
+        aiLp.topMargin = Ui.dp(this, 2);
+        aiLp.bottomMargin = Ui.dp(this, 4);
+        aiBtn.setLayoutParams(aiLp);
+        aiBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onAiOrganise();
+            }
+        });
+        root.addView(aiBtn);
 
         // export / import row (exports ALL folders and files, not just this folder)
         LinearLayout portRow = new LinearLayout(this);
@@ -526,5 +546,129 @@ public class FilesActivity extends Activity {
             outer.addView(card, Ui.matchWrap());
             return outer;
         }
+    }
+
+    // ------------------------------------------------- Files Manager AI
+    // Titles only: only file names + current folder names are sent.
+    // File bytes/contents are never opened for this feature.
+
+    private boolean aiOrganising = false;
+
+    private void onAiOrganise() {
+        if (aiOrganising) return;
+        String key = Prefs.getTaskApiKey(this, Prefs.TASK_FILES);
+        if (key == null || key.trim().isEmpty()) {
+            Ui.toast(this, "Add your Gemini API key in Settings first");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        final List<UserDb.UserFile> all = db.listAllFiles();
+        if (all.isEmpty()) {
+            Ui.toast(this, "No files to organise yet");
+            return;
+        }
+        aiOrganising = true;
+        Ui.toast(this, "AI titles padh kar folders suggest kar raha hai...");
+        StringBuilder sb = new StringBuilder();
+        sb.append("You organise a student's files into folders using TITLES ONLY. ");
+        sb.append("You are given file names and their current folder names - ");
+        sb.append("never file contents. For each file suggest a short folder ");
+        sb.append("name (2-4 words). Group related files together. Reuse an ");
+        sb.append("existing folder name when it fits. Reply with ONLY a JSON ");
+        sb.append("array like [{\"id\":1,\"folder\":\"Indian Polity\"}] using ");
+        sb.append("the exact ids given. No markdown, no extra text.\n\n");
+        sb.append("Existing folders: ");
+        List<UserDb.Folder> folders = db.listFolders();
+        for (int i = 0; i < folders.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(folders.get(i).name);
+        }
+        sb.append("\n\nFiles:\n");
+        for (UserDb.UserFile f : all) {
+            UserDb.Folder cur = db.getFolder(f.folderId);
+            sb.append(f.id).append(". ").append(f.name)
+                    .append(" (in: ").append(cur == null ? "Files" : cur.name)
+                    .append(")\n");
+        }
+        GeminiClient.generateSimple(key,
+                Prefs.getTaskModel(this, Prefs.TASK_FILES),
+                "You organise files by title into folders. Reply with JSON only.",
+                sb.toString(), true, new GeminiClient.Callback() {
+                    @Override
+                    public void onOk(String reply) {
+                        aiOrganising = false;
+                        if (destroyed) return;
+                        showAiOrganiseConfirm(reply, all);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        aiOrganising = false;
+                        if (destroyed) return;
+                        Ui.showErrorDialog(FilesActivity.this, "Gemini error", message);
+                    }
+                });
+    }
+
+    private void showAiOrganiseConfirm(String reply,
+                                       final List<UserDb.UserFile> all) {
+        final List<long[]> moves = new ArrayList<>(); // fileId, folderId(0=new)
+        final List<String> moveFolders = new ArrayList<>();
+        StringBuilder msg = new StringBuilder();
+        try {
+            int start = reply == null ? -1 : reply.indexOf('[');
+            int end = reply == null ? -1 : reply.lastIndexOf(']');
+            if (start < 0 || end <= start) throw new Exception("no json");
+            JSONArray arr = new JSONArray(reply.substring(start, end + 1));
+            java.util.Map<Long, UserDb.UserFile> byId = new java.util.HashMap<>();
+            for (UserDb.UserFile f : all) byId.put(f.id, f);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                long id = o.optLong("id", -1);
+                String folder = o.optString("folder", "").trim();
+                UserDb.UserFile f = byId.get(id);
+                if (f == null || folder.isEmpty()) continue;
+                UserDb.Folder cur = db.getFolder(f.folderId);
+                if (cur != null && folder.equalsIgnoreCase(cur.name)) continue;
+                moves.add(new long[]{id});
+                moveFolders.add(folder);
+                msg.append(f.name).append("  ->  ").append(folder).append("\n");
+            }
+        } catch (Exception e) {
+            Ui.toast(this, "Couldn't organise - please try again");
+            return;
+        }
+        if (moves.isEmpty()) {
+            Ui.toast(this, "Sab files pehle se sahi folders me hain");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("AI folder suggestions (titles only)")
+                .setMessage(msg.toString())
+                .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        java.util.Map<String, Long> folderIds =
+                                new java.util.HashMap<>();
+                        for (UserDb.Folder f : db.listFolders()) {
+                            folderIds.put(f.name.toLowerCase(Locale.US), f.id);
+                        }
+                        for (int i = 0; i < moves.size(); i++) {
+                            String name = moveFolders.get(i);
+                            Long fid = folderIds.get(name.toLowerCase(Locale.US));
+                            if (fid == null) {
+                                fid = db.createFolder(name);
+                                folderIds.put(name.toLowerCase(Locale.US), fid);
+                            }
+                            db.moveFileToFolder(moves.get(i)[0], fid);
+                        }
+                        Ui.toast(FilesActivity.this,
+                                moves.size() + " files organised");
+                        refresh();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 }

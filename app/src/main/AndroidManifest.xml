@@ -161,6 +161,13 @@
             android:label="Web App"
             android:screenOrientation="portrait" />
 
+        <activity
+            android:name=".ThemesActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Themes"
+            android:screenOrientation="portrait" />
+
         <receiver
             android:name=".ReminderReceiver"
             android:exported="false" />

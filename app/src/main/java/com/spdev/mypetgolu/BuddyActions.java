@@ -31,15 +31,32 @@ public final class BuddyActions {
 
     // ------------------------------------------------------- declarations
 
-    /** Gemini Live function declarations for the setup message. */
+    /**
+     * Gemini Live function declarations for the setup message, with
+     * the DEFAULT scheduled-message instructions. Prefer
+     * {@link #toolDeclarations(Context)} so the user's custom
+     * instructions from Settings reach the Live model.
+     */
     public static JSONArray toolDeclarations() {
+        return toolDeclarations(null);
+    }
+
+    /**
+     * As {@link #toolDeclarations()}, but the schedule_message
+     * declaration carries the effective scheduled-message system
+     * instructions (custom text from Settings when set, else the
+     * default), so Live composes the delivered message the way the
+     * user configured - never a copy of their instruction.
+     */
+    public static JSONArray toolDeclarations(Context ctx) {
         JSONArray decls = new JSONArray();
         try {
             decls.put(editLogoDecl());
             decls.put(changeSettingDecl());
             decls.put(delegateDecl());
             decls.put(reminderDecl());
-            decls.put(scheduleMessageDecl());
+            decls.put(scheduleMessageDecl(
+                    ScheduleStore.effectiveScheduleInstructions(ctx)));
         } catch (Exception ignored) {
             // plain strings/arrays only
         }
@@ -99,7 +116,8 @@ public final class BuddyActions {
                 props);
     }
 
-    private static JSONObject scheduleMessageDecl() throws Exception {
+    private static JSONObject scheduleMessageDecl(String instructions)
+            throws Exception {
         JSONObject props = new JSONObject();
         props.put("datetime", stringProp(
                 "When to send the scheduled message, Asia/Kolkata wall time, "
@@ -123,7 +141,9 @@ public final class BuddyActions {
                         + "the delivery message yourself in the text argument: "
                         + "write what you will say to them when the time comes, "
                         + "in their language - never echo their instruction "
-                        + "('yaad dilana ki...') or any prompt/meta wording.",
+                        + "('yaad dilana ki...') or any prompt/meta wording. "
+                        + "Follow these scheduled-message instructions exactly:\n"
+                        + instructions,
                 props, "datetime", "text");
     }
 
@@ -522,7 +542,9 @@ public final class BuddyActions {
         if (composed.isEmpty()) {
             return result(false, "The text was only an instruction/prompt, "
                     + "not a message. Call again with text set to the "
-                    + "finished message you will send the student then.");
+                    + "finished message you will send the student then, "
+                    + "following these instructions:\n"
+                    + ScheduleStore.effectiveScheduleInstructions(ctx));
         }
         ScheduleStore.Item item = ScheduleStore.schedule(ctx, trigger, composed);
         if (item == null) {

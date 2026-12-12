@@ -92,12 +92,12 @@ public class TalkActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        Ui.applyTheme(this);
+        Ui.applyTheme(this, "talk");
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         db = new AppDb(this);
         AppDb.Chat chat = db.getOrCreateSingleChat(
-                AppDb.CHAT_CONVERSATION, "Talk", Prefs.getAgentModel(this));
+                AppDb.CHAT_CONVERSATION, "Talk", Prefs.getTaskModel(this, Prefs.TASK_TALK));
         chatId = chat == null ? -1 : chat.id;
         engine = new VoiceEngine(this, engineListener);
         setContentView(buildUi());
@@ -619,8 +619,8 @@ public class TalkActivity extends Activity {
         contents.put(GeminiClient.content("user", userParts));
 
         GeminiClient.generate(
-                Prefs.getApiKey(this),
-                Prefs.getAgentModel(this),
+                Prefs.getTaskApiKey(this, Prefs.TASK_TALK),
+                Prefs.getTaskModel(this, Prefs.TASK_TALK),
                 systemPrompt(),
                 contents,
                 false,
@@ -730,6 +730,8 @@ public class TalkActivity extends Activity {
             b.append(memory);
         }
         b.append(LogoConfig.markerInstruction(this));
+        b.append("\nScheduled-message composition rules:\n")
+                .append(ScheduleStore.effectiveScheduleInstructions(this));
         return b.toString();
     }
 

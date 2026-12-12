@@ -411,6 +411,70 @@ public final class Prefs {
         sp(c).edit().putString(K_MODEL_BG, m).apply();
     }
 
+    // ------------------------------------------- per-task AI models (v0.12.0)
+    // The user picks an AI model (and API key) separately for each job.
+    // Defaults migrate from the old slots: Chats=Agent, Talk=Delegate
+    // (Talk's normal-API model), Memory/Library/Files=Helper, Live=
+    // the Live model. A task with no explicit pick uses its default
+    // slot / the default API key, so existing installs keep working.
+    public static final String TASK_CHATS = "chats";
+    public static final String TASK_TALK = "talk";
+    public static final String TASK_LIVE = "live";
+    public static final String TASK_MEMORY = "memory";
+    public static final String TASK_LIBRARY = "library";
+    public static final String TASK_FILES = "files";
+    public static final String[] TASK_IDS = {
+            TASK_CHATS, TASK_TALK, TASK_LIVE, TASK_MEMORY, TASK_LIBRARY, TASK_FILES};
+    public static final String[] TASK_LABELS = {
+            "Chats", "Talk", "Live", "Memory Builder", "Library Manager", "Files Manager"};
+
+    public static String getTaskModel(Context c, String task) {
+        String v = sp(c).getString("model_task_" + task, "");
+        if (v != null && !v.trim().isEmpty()) return mapOldModel(v.trim());
+        if (TASK_CHATS.equals(task)) return getAgentModel(c);
+        if (TASK_TALK.equals(task)) return getDelegateModel(c);
+        if (TASK_LIVE.equals(task)) return GeminiLiveClient.LIVE_MODEL;
+        return getBackgroundModel(c);
+    }
+
+    public static void setTaskModel(Context c, String task, String model) {
+        sp(c).edit().putString("model_task_" + task,
+                model == null ? "" : model.trim()).apply();
+        // Keep the legacy slots in step for any older code path.
+        if (TASK_CHATS.equals(task)) setAgentModel(c, model);
+        else if (TASK_TALK.equals(task)) setDelegateModel(c, model);
+    }
+
+    /** API key value assigned to a task (default key when unassigned). */
+    public static String getTaskApiKey(Context c, String task) {
+        String id = sp(c).getString("api_task_" + task, "");
+        if (id != null && !id.isEmpty()) {
+            String key = getApiKeyById(c, id);
+            if (key != null && !key.trim().isEmpty()) return key;
+        }
+        return getApiKey(c);
+    }
+
+    public static String getTaskApiKeyId(Context c, String task) {
+        String id = sp(c).getString("api_task_" + task, "");
+        return id == null ? "" : id;
+    }
+
+    public static void setTaskApiKeyId(Context c, String task, String id) {
+        sp(c).edit().putString("api_task_" + task, id == null ? "" : id).apply();
+    }
+
+    // --------------------------------- schedule system instructions (v0.12.0)
+    public static String getScheduleInstructions(Context c) {
+        String v = sp(c).getString("schedule_system_instructions", "");
+        return v == null ? "" : v;
+    }
+
+    public static void setScheduleInstructions(Context c, String text) {
+        sp(c).edit().putString("schedule_system_instructions",
+                text == null ? "" : text.trim()).apply();
+    }
+
     // ---------------------------------------------------------------- memory
 
     public static boolean isMemoryEnabled(Context c) {
@@ -823,6 +887,18 @@ public final class Prefs {
             o.put("logo_color", p.getInt("logo_color", 0));
             o.put("autobackup_last", p.getLong("autobackup_last", 0));
             o.put("sysalert_last_check", p.getLong("sysalert_last_check", 0));
+            // v0.12.0: themes/wallpapers, per-task models/APIs,
+            // schedule system instructions, live volume.
+            String[] v12Strings = {"theme_preset", "wallpaper_talk", "wallpaper_live",
+                    "wallpaper_play", "wallpaper_chat_default", "wallpaper_chats",
+                    "schedule_system_instructions"};
+            for (String k : v12Strings) o.put(k, p.getString(k, ""));
+            for (String t : TASK_IDS) {
+                o.put("model_task_" + t, p.getString("model_task_" + t, ""));
+                o.put("api_task_" + t, p.getString("api_task_" + t, ""));
+            }
+            o.put("live_volume", p.getInt("live_volume", -1));
+            o.put("play_listen_on", p.getBoolean("play_listen_on", true));
         } catch (Exception ignored) {
             // org.json only throws for invalid values; these are all plain types
         }
@@ -902,6 +978,24 @@ public final class Prefs {
         if (o.has("logo_color")) e.putInt("logo_color", o.optInt("logo_color", 0));
         if (o.has("autobackup_last")) e.putLong("autobackup_last", o.optLong("autobackup_last", 0));
         if (o.has("sysalert_last_check")) e.putLong("sysalert_last_check", o.optLong("sysalert_last_check", 0));
+        String[] v12Strings = {"theme_preset", "wallpaper_talk", "wallpaper_live",
+                "wallpaper_play", "wallpaper_chat_default", "wallpaper_chats",
+                "schedule_system_instructions"};
+        for (String k : v12Strings) {
+            if (o.has(k)) e.putString(k, o.optString(k, ""));
+        }
+        for (String t : TASK_IDS) {
+            if (o.has("model_task_" + t)) {
+                e.putString("model_task_" + t, o.optString("model_task_" + t, ""));
+            }
+            if (o.has("api_task_" + t)) {
+                e.putString("api_task_" + t, o.optString("api_task_" + t, ""));
+            }
+        }
+        if (o.has("live_volume")) e.putInt("live_volume", o.optInt("live_volume", -1));
+        if (o.has("play_listen_on")) {
+            e.putBoolean("play_listen_on", o.optBoolean("play_listen_on", true));
+        }
         e.apply();
         // safety net: a backup that carried a key list but no single key
         // (or a default id pointing nowhere) still leaves the single-key

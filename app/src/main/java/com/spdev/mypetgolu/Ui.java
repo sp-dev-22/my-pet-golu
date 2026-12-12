@@ -158,10 +158,112 @@ public final class Ui {
      * navigation bars, and dark AlertDialogs); in light mode the
      * manifest's AppTheme stays as-is.
      */
+    /** Preset whose palette is currently assigned (for gradients). */
+    public static ThemeWallpaper.Preset currentPreset = ThemeWallpaper.PRESETS[0];
+
     public static void applyTheme(Activity a) {
-        boolean night = isNight(a);
+        applyPreset(a, ThemeWallpaper.byId(ThemeWallpaper.globalThemeId(a)));
+    }
+
+    /** Theme for a single screen (talk/live/play/chat_default wallpaper). */
+    public static void applyTheme(Activity a, String screen) {
+        applyPreset(a, ThemeWallpaper.presetForScreen(a, screen));
+    }
+
+    /** Theme for one chat (its own wallpaper, else default/theme). */
+    public static void applyChatTheme(Activity a, long chatId) {
+        applyPreset(a, ThemeWallpaper.presetForChat(a, chatId));
+    }
+
+    /**
+     * Derives the whole palette from the preset wallpaper seed
+     * (SP Launcher logic). A dark preset is always a dark screen; a
+     * light preset follows the day/night setting with darkened tones
+     * at night. Neutral keeps the original warm palettes.
+     */
+    public static void applyPreset(Activity a, ThemeWallpaper.Preset preset) {
+        if (preset == null) preset = ThemeWallpaper.PRESETS[0];
+        currentPreset = preset;
+        boolean night = preset.dark || isNight(a);
         if (night) a.setTheme(R.style.AppTheme_Dark);
-        applyPalette(night, Prefs.getAccentIndex(a));
+        if (ThemeWallpaper.isNone(preset.id)) {
+            applyPalette(night, 0);
+        } else {
+            applyDerivedPalette(preset, night);
+        }
+        applyStatusBar(a);
+    }
+
+    private static void applyDerivedPalette(ThemeWallpaper.Preset p, boolean night) {
+        int seed = p.seed;
+        if (night) {
+            BG = ThemeWallpaper.tone(seed, 0.10f, 0.45f);
+            PANEL = ThemeWallpaper.tone(seed, 0.14f, 0.42f);
+            CARD = ThemeWallpaper.tone(seed, 0.18f, 0.38f);
+            INK = ThemeWallpaper.tone(seed, 0.93f, 0.25f);
+            MUTED = ThemeWallpaper.tone(seed, 0.72f, 0.30f);
+            ACCENT = ThemeWallpaper.tone(seed, 0.72f, 0.95f);
+            ACCENT_DARK = ThemeWallpaper.tone(seed, 0.80f, 0.90f);
+            LINE = ThemeWallpaper.tone(seed, 0.32f, 0.40f);
+            BUBBLE_USER = ThemeWallpaper.tone(seed, 0.28f, 0.55f);
+            BUBBLE_AI = CARD;
+            BUBBLE_SELECTED = ThemeWallpaper.tone(seed, 0.30f, 0.70f);
+            CHIP_BG = ThemeWallpaper.tone(seed, 0.22f, 0.45f);
+            CHIP_INK = ThemeWallpaper.tone(seed, 0.88f, 0.35f);
+            SECTION = ACCENT_DARK;
+            ON_ACCENT = ThemeWallpaper.tone(seed, 0.12f, 0.60f);
+            GREEN = DARK_GREEN; BLUE = DARK_BLUE; RED = DARK_RED;
+        } else {
+            BG = ThemeWallpaper.tone(seed, 0.93f, 0.55f);
+            PANEL = ThemeWallpaper.tone(seed, 0.97f, 0.45f);
+            CARD = 0xFFFFFFFF;
+            INK = ThemeWallpaper.tone(seed, 0.16f, 0.45f);
+            MUTED = ThemeWallpaper.tone(seed, 0.42f, 0.35f);
+            ACCENT = ThemeWallpaper.tone(seed, 0.42f, 1.0f);
+            ACCENT_DARK = ThemeWallpaper.tone(seed, 0.34f, 1.0f);
+            LINE = ThemeWallpaper.tone(seed, 0.78f, 0.55f);
+            BUBBLE_USER = ThemeWallpaper.tone(seed, 0.86f, 0.70f);
+            BUBBLE_AI = 0xFFFFFFFF;
+            BUBBLE_SELECTED = ThemeWallpaper.tone(seed, 0.82f, 0.80f);
+            CHIP_BG = ThemeWallpaper.tone(seed, 0.92f, 0.60f);
+            CHIP_INK = ThemeWallpaper.tone(seed, 0.30f, 0.60f);
+            SECTION = ACCENT_DARK;
+            ON_ACCENT = 0xFFFFFFFF;
+            GREEN = LIGHT_GREEN; BLUE = LIGHT_BLUE; RED = LIGHT_RED;
+        }
+        paletteNight = night;
+    }
+
+    /**
+     * Status/navigation bar fix (v0.12.0): bar colour matches the
+     * current theme/wallpaper panel, icon contrast follows its
+     * luminance (dark icons on light bars, light icons on dark), in
+     * day, night and per-screen themes. Safe before super.onCreate
+     * and re-applied from topBar()/column roots once window exists.
+     */
+    public static void applyStatusBar(Activity a) {
+        try {
+            android.view.Window w = a.getWindow();
+            if (w == null) return;
+            w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.addFlags(android.view.WindowManager.LayoutParams
+                    .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(PANEL);
+            w.setNavigationBarColor(PANEL);
+            View decor = w.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            boolean lightBar = ThemeWallpaper.luminance(PANEL) > 0.55;
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                if (lightBar) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                if (lightBar) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decor.setSystemUiVisibility(flags);
+        } catch (Exception ignored) {
+        }
     }
 
     private static void applyPalette(boolean night, int accent) {
@@ -209,7 +311,12 @@ public final class Ui {
     public static LinearLayout column(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackgroundColor(BG);
+        if (ThemeWallpaper.isNone(currentPreset.id)) {
+            l.setBackgroundColor(BG);
+        } else {
+            l.setBackground(ThemeWallpaper.gradient(currentPreset, paletteNight));
+        }
+        if (c instanceof Activity) applyStatusBar((Activity) c);
         return l;
     }
 

@@ -1,8 +1,26 @@
 # Golu Study Buddy
 
-**Version 0.11.1** — phone-test fixes for the Jarvis logo release:
-two-line chat header, bottom-pinned composer, louder Live voice,
-note-icon voice notes, Library-quiz Play, Schedules on Home.
+**Version 0.12.0** — Themes & wallpapers, per-task AI models,
+Files Manager AI, Live volume slider + barge-in, Play tap-to-speak.
+
+New in 0.12.0: **Themes** (Home > Themes, mini live previews of
+Chats/Talk/Live/Play) replaces the accent-colour picker. **Preset
+colour wallpapers** per chat (palette button in the chat header),
+new-chat default, Talk, Live and Play; each place's colours derive
+from its wallpaper (SP Launcher logic), neutral = no wallpaper.
+**Status bar** matches the theme with correct icon contrast.
+**Stats, Doubts, Revision** moved from Library to Home ("Review"
+renamed "Revision"). **Per-task AI model + API key** for Chats,
+Talk, Live, Memory Builder, Library Manager and the new **Files
+Manager AI** — Library/Files AI read **titles only**, never file
+contents. **Schedule system instructions** are shown in Settings
+with edit + reset-to-default, and AI-scheduled messages are
+composed by Golu (never a copy of your instruction); manual
+schedules stay exact-text. **Memory Builder** dedupes against
+existing memory. **Live** is louder with a top-down volume slider
+(auto-hides in 3s) and barge-in stops Golu when you speak.
+**Play** mic is tap-to-speak (no auto mic) with a listen on/off
+toggle; silence turns the mic off by itself.
 
 New in 0.11.1: **Chat header** is two lines — chat title only on
 line 1 (single line, ellipsised when long, no word-wrap fragments),

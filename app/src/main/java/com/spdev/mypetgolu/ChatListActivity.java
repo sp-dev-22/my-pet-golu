@@ -248,7 +248,7 @@ public class ChatListActivity extends Activity {
     private void pickModelThenSkill(final String title) {
         final List<String> models = Prefs.getSavedModels(this);
         String[] items = models.toArray(new String[models.size()]);
-        int checked = models.indexOf(Prefs.getAgentModel(this));
+        int checked = models.indexOf(Prefs.getTaskModel(this, Prefs.TASK_CHATS));
         if (checked < 0) checked = 0;
         Ui.singleChoice(this, "Pick a model", items, checked, new Ui.ChoiceCallback() {
             @Override

@@ -9,7 +9,12 @@ import android.database.sqlite.SQLiteOpenHelper;
 import org.json.JSONArray;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * The app database (golu_app.db): chats, messages, skills, memory facts
@@ -563,27 +568,336 @@ public class AppDb extends SQLiteOpenHelper {
     }
 
     // ---------------------------------------------------------------- memory
+    //
+    // Dedupe (v0.12.0): facts arriving from chats (the [MEMORY:] marker,
+    // Suggest-from-chats / Memory Builder, notification replies) used
+    // to be compared as exact text only, so "Mera naam Rahul hai",
+    // "My name is Rahul." and "mera naam rahul" all saved separately.
+    // Every add path now normalizes (case, punctuation, whitespace,
+    // Devanagari digits, common Hindi/Hinglish/English word variants)
+    // and compares against existing facts; a duplicate merges into the
+    // existing row (keeping the longer, more detailed wording) instead
+    // of creating a new one. No schema change: VERSION and the memory
+    // table are untouched, so old installs/backups are unaffected.
 
-    /** True when this exact fact is already stored (ignoring surrounding
-     *  spaces and case, so the same fact is never saved twice). */
-    public boolean hasMemory(String fact) {
-        if (fact == null) return false;
-        String f = fact.trim();
-        if (f.isEmpty()) return false;
-        Cursor c = getReadableDatabase().query("memory", new String[]{"id"},
-                "fact=? COLLATE NOCASE", new String[]{f}, null, null, null);
-        try {
-            return c.moveToFirst();
-        } finally {
-            c.close();
+    /** Serializes memory dedupe across AppDb instances/threads. */
+    private static final Object MEMORY_LOCK = new Object();
+
+    /** Outcome of one deduped memory add. */
+    public static class MemoryAddResult {
+        /** Row id of the fact (existing row when merged/skipped), -1 if blank. */
+        public long id = -1;
+        /** A brand-new fact row was created. */
+        public boolean added;
+        /** An existing fact was updated with the new, fuller wording. */
+        public boolean merged;
+        /** Already known (or blank): nothing was written. */
+        public boolean skipped;
+    }
+
+    /** Honest counts for a batch of memory adds. */
+    public static class MemoryBatchResult {
+        public int added;
+        public int merged;
+        public int skipped;
+
+        public int total() {
+            return added + merged + skipped;
         }
     }
 
+    /**
+     * Canonical form of a fact for duplicate comparison: lower-cased,
+     * punctuation/symbols dropped, whitespace collapsed, Devanagari
+     * digits folded to ASCII, and common Hindi (Devanagari + Hinglish)
+     * / English variants mapped to one token (mera/meri/मेरा -> my,
+     * naam/नाम -> name, pariksha/परीक्षा -> exam, kamzor/कमजोर -> weak,
+     * maths/math/mathematics/गणित -> maths, ...). Filler words that
+     * differ between languages (is/hai/है, ka/ki/ke, in/mein/में, the,
+     * a...) are dropped, so "My name is Rahul" and "Mera naam Rahul
+     * hai" normalize identically. The stored fact text itself is never
+     * rewritten by this - it only decides sameness.
+     */
+    public static String normalizeMemoryFact(String fact) {
+        List<String> tokens = memoryTokens(fact);
+        StringBuilder b = new StringBuilder();
+        for (String token : tokens) {
+            if (b.length() > 0) b.append(' ');
+            b.append(token);
+        }
+        return b.toString();
+    }
+
+    /** Normalized, variant-mapped, filler-free tokens of a fact. */
+    private static List<String> memoryTokens(String fact) {
+        List<String> out = new ArrayList<>();
+        if (fact == null) return out;
+        String lower = fact.toLowerCase(Locale.ROOT);
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i <= lower.length(); i++) {
+            char ch = i < lower.length() ? lower.charAt(i) : ' ';
+            if (ch >= '\u0966' && ch <= '\u096f') ch = (char) ('0' + ch - '\u0966');
+            int type = Character.getType(ch);
+            boolean keep = Character.isLetterOrDigit(ch)
+                    || type == Character.NON_SPACING_MARK
+                    || type == Character.COMBINING_SPACING_MARK;
+            if (keep) {
+                cur.append(ch);
+            } else if (cur.length() > 0) {
+                addMemoryToken(out, cur.toString());
+                cur.setLength(0);
+            }
+        }
+        return out;
+    }
+
+    private static void addMemoryToken(List<String> out, String token) {
+        String mapped = MEMORY_VARIANTS.get(token);
+        if (mapped != null) token = mapped;
+        if (!token.isEmpty() && !MEMORY_FILLER.contains(token)) out.add(token);
+    }
+
+    /** Hindi/Hinglish/English variants -> one canonical token. */
+    private static final Map<String, String> MEMORY_VARIANTS = buildMemoryVariants();
+    /** Cross-language filler dropped before comparison. */
+    private static final Set<String> MEMORY_FILLER = buildMemoryFiller();
+
+    private static Map<String, String> buildMemoryVariants() {
+        Map<String, String> m = new HashMap<>();
+        String[][] groups = {
+                {"my", "mera", "meri", "mere", "\u092e\u0947\u0930\u093e",
+                        "\u092e\u0947\u0930\u0940", "\u092e\u0947\u0930\u0947"},
+                {"i", "main", "mein-i", "\u092e\u0948\u0902"},
+                {"name", "naam", "\u0928\u093e\u092e"},
+                {"exam", "pariksha", "pareeksha", "\u092a\u0930\u0940\u0915\u094d\u0937\u093e"},
+                {"preparation", "taiyari", "taiyaari", "preparing", "prepare",
+                        "\u0924\u0948\u092f\u093e\u0930\u0940"},
+                {"class", "kaksha", "\u0915\u0915\u094d\u0937\u093e"},
+                {"student", "vidyarthi", "chhatra",
+                        "\u0935\u093f\u0926\u094d\u092f\u093e\u0930\u094d\u0925\u0940",
+                        "\u091b\u093e\u0924\u094d\u0930"},
+                {"weak", "kamzor", "kamjor", "\u0915\u092e\u091c\u094b\u0930"},
+                {"strong", "mazboot", "majboot", "\u092e\u091c\u092c\u0942\u0924"},
+                {"like", "likes", "pasand", "\u092a\u0938\u0902\u0926"},
+                {"dislike", "napasand", "\u0928\u093e\u092a\u0938\u0902\u0926"},
+                {"subject", "vishay", "\u0935\u093f\u0937\u092f"},
+                {"maths", "math", "mathematics", "ganit", "\u0917\u0923\u093f\u0924"},
+                {"english", "angrezi", "angreji",
+                        "\u0905\u0902\u0917\u094d\u0930\u0947\u091c\u0940"},
+                {"hindi", "\u0939\u093f\u0902\u0926\u0940"},
+                {"science", "vigyan", "\u0935\u093f\u091c\u094d\u091e\u093e\u0928"},
+                {"goal", "lakshya", "target", "\u0932\u0915\u094d\u0937\u094d\u092f"},
+                {"school", "vidyalaya", "\u0935\u093f\u0926\u094d\u092f\u093e\u0932\u092f"},
+                {"village", "gaon", "ganv", "\u0917\u093e\u0901\u0935"},
+                {"city", "shahar", "sheher", "\u0936\u0939\u0930"},
+                {"age", "umar", "umra", "\u0909\u092e\u094d\u0930"},
+                {"year", "years", "saal", "sal", "\u0938\u093e\u0932"},
+                {"want", "wants", "chahata", "chahta", "chahati", "chahti",
+                        "\u091a\u093e\u0939\u0924\u093e", "\u091a\u093e\u0939\u0924\u0940"},
+                {"become", "banna", "banana", "\u092c\u0928\u0928\u093e"},
+                {"study", "padhai", "padhna", "studying",
+                        "\u092a\u0922\u093c\u093e\u0908", "\u092a\u0922\u093c\u0928\u093e"},
+                {"not", "nahi", "nahin", "no", "never",
+                        "\u0928\u0939\u0940\u0902", "\u0928\u0939\u0940"},
+                {"and", "aur", "\u0914\u0930"},
+                {"very", "bahut", "bohot", "\u092c\u0939\u0941\u0924"},
+                {"also", "bhi", "\u092d\u0940"},
+        };
+        for (String[] group : groups) {
+            for (int i = 1; i < group.length; i++) m.put(group[i], group[0]);
+        }
+        return m;
+    }
+
+    private static Set<String> buildMemoryFiller() {
+        Set<String> s = new HashSet<>();
+        String[] filler = {"is", "are", "am", "was", "were", "the", "a", "an",
+                "of", "in", "on", "at", "to", "for", "hai", "hain", "tha",
+                "thi", "ka", "ki", "ke", "ko", "mein", "me", "par", "pe",
+                "se", "hu", "hoon", "ho", "hoga", "hogi",
+                "\u0939\u0948", "\u0939\u0948\u0902", "\u0925\u093e",
+                "\u0925\u0940", "\u0915\u093e", "\u0915\u0940",
+                "\u0915\u0947", "\u0915\u094b", "\u092e\u0947\u0902",
+                "\u092a\u0930", "\u0938\u0947", "\u0939\u0942\u0901"};
+        for (String f : filler) s.add(f);
+        return s;
+    }
+
+    /**
+     * True when two facts say the same thing closely enough that
+     * keeping both would be a duplicate: identical after
+     * normalization, same token set in any order, one contained in
+     * the other (the fuller wording wins), or >=85% token overlap on
+     * a longer fact. Facts that disagree on a number ("Class 10" vs
+     * "Class 12") or on negation ("weak in Maths" vs "not weak in
+     * Maths") are never merged.
+     */
+    public static boolean isSameMemoryFact(String a, String b) {
+        List<String> ta = memoryTokens(a);
+        List<String> tb = memoryTokens(b);
+        if (ta.isEmpty() || tb.isEmpty()) return false;
+        Set<String> sa = new HashSet<>(ta);
+        Set<String> sb = new HashSet<>(tb);
+        if (!numericTokens(sa).equals(numericTokens(sb))
+                && !numericTokens(sa).isEmpty() && !numericTokens(sb).isEmpty()) {
+            return false;
+        }
+        if (sa.contains("not") != sb.contains("not")) return false;
+        if (sa.equals(sb)) return true;
+        Set<String> smaller = sa.size() <= sb.size() ? sa : sb;
+        Set<String> larger = smaller == sa ? sb : sa;
+        if (smaller.size() >= 2 && larger.containsAll(smaller)) return true;
+        if (smaller.size() < 4) return false;
+        int common = 0;
+        for (String token : smaller) if (larger.contains(token)) common++;
+        int union = sa.size() + sb.size() - common;
+        return union > 0 && (double) common / union >= 0.85;
+    }
+
+    private static Set<String> numericTokens(Set<String> tokens) {
+        Set<String> out = new HashSet<>();
+        for (String token : tokens) {
+            boolean numeric = !token.isEmpty();
+            for (int i = 0; i < token.length(); i++) {
+                if (!Character.isDigit(token.charAt(i))) numeric = false;
+            }
+            if (numeric) out.add(token);
+        }
+        return out;
+    }
+
+    /** The existing fact this one duplicates, or null. */
+    private Fact findDuplicateMemory(String fact, List<Fact> existing) {
+        for (Fact f : existing) {
+            if (isSameMemoryFact(fact, f.fact)) return f;
+        }
+        return null;
+    }
+
+    /**
+     * True when this fact is already remembered, under normalization /
+     * variant comparison - not just exact text (see
+     * {@link #isSameMemoryFact}).
+     */
+    public boolean hasMemory(String fact) {
+        if (fact == null || fact.trim().isEmpty()) return false;
+        return findDuplicateMemory(fact, listMemory()) != null;
+    }
+
+    /**
+     * Adds a fact unless it duplicates an existing one. A duplicate
+     * merges into the existing row: the longer/more detailed wording
+     * is kept (and the row's date refreshed when the wording actually
+     * improves); an equal/shorter duplicate writes nothing. Returns
+     * the row id (existing id for merge/skip), or -1 for blank input.
+     * Callers that report counts should use
+     * {@link #addMemoryDeduped(String)} / {@link #addMemoriesDeduped}.
+     */
     public long addMemory(String fact) {
-        ContentValues v = new ContentValues();
-        v.put("fact", fact);
-        v.put("created", System.currentTimeMillis());
-        return getWritableDatabase().insert("memory", null, v);
+        return addMemoryDeduped(fact).id;
+    }
+
+    /** As {@link #addMemory(String)}, reporting added vs merged vs skipped. */
+    public MemoryAddResult addMemoryDeduped(String fact) {
+        synchronized (MEMORY_LOCK) {
+            return addMemoryDedupedLocked(fact);
+        }
+    }
+
+    private MemoryAddResult addMemoryDedupedLocked(String fact) {
+        MemoryAddResult r = new MemoryAddResult();
+        String clean = fact == null ? "" : fact.trim();
+        if (clean.isEmpty()) {
+            r.skipped = true;
+            return r;
+        }
+        Fact existing = findDuplicateMemory(clean, listMemory());
+        if (existing == null) {
+            ContentValues v = new ContentValues();
+            v.put("fact", clean);
+            v.put("created", System.currentTimeMillis());
+            r.id = getWritableDatabase().insert("memory", null, v);
+            r.added = r.id > 0;
+            r.skipped = !r.added;
+            return r;
+        }
+        r.id = existing.id;
+        if (isFullerFact(clean, existing.fact)) {
+            ContentValues v = new ContentValues();
+            v.put("fact", clean);
+            v.put("created", System.currentTimeMillis());
+            getWritableDatabase().update("memory", v, "id=?",
+                    new String[]{String.valueOf(existing.id)});
+            r.merged = true;
+        } else {
+            r.skipped = true;
+        }
+        return r;
+    }
+
+    /** New wording wins only when it carries strictly more detail. */
+    private static boolean isFullerFact(String candidate, String existing) {
+        int candidateTokens = new HashSet<>(memoryTokens(candidate)).size();
+        int existingTokens = new HashSet<>(memoryTokens(existing)).size();
+        if (candidateTokens != existingTokens) {
+            return candidateTokens > existingTokens;
+        }
+        return candidate.length() > existing.length() + 8;
+    }
+
+    /**
+     * Adds a batch (e.g. Memory Builder suggestions) with dedupe both
+     * against stored facts AND within the batch itself - each fact is
+     * checked against everything added before it in the same batch.
+     */
+    public MemoryBatchResult addMemoriesDeduped(List<String> facts) {
+        MemoryBatchResult batch = new MemoryBatchResult();
+        if (facts == null) return batch;
+        for (String fact : facts) {
+            MemoryAddResult r = addMemoryDeduped(fact);
+            if (r.added) batch.added++;
+            else if (r.merged) batch.merged++;
+            else batch.skipped++;
+        }
+        return batch;
+    }
+
+    /**
+     * Merges duplicates already stored by older builds (exact,
+     * normalized or variant duplicates), keeping the fullest wording
+     * of each fact. Returns how many duplicate rows were removed.
+     * Safe to call repeatedly; a clean memory removes 0.
+     */
+    public int dedupeExistingMemory() {
+        synchronized (MEMORY_LOCK) {
+            return dedupeExistingMemoryLocked();
+        }
+    }
+
+    private int dedupeExistingMemoryLocked() {
+        List<Fact> facts = listMemory();
+        int removed = 0;
+        for (int i = 0; i < facts.size(); i++) {
+            Fact keep = facts.get(i);
+            if (keep == null) continue;
+            for (int j = i + 1; j < facts.size(); j++) {
+                Fact other = facts.get(j);
+                if (other == null || !isSameMemoryFact(keep.fact, other.fact)) {
+                    continue;
+                }
+                if (isFullerFact(other.fact, keep.fact)) {
+                    ContentValues v = new ContentValues();
+                    v.put("fact", other.fact);
+                    getWritableDatabase().update("memory", v, "id=?",
+                            new String[]{String.valueOf(keep.id)});
+                    keep.fact = other.fact;
+                }
+                deleteMemory(other.id);
+                facts.set(j, null);
+                removed++;
+            }
+        }
+        return removed;
     }
 
     public void deleteMemory(long id) {
@@ -910,10 +1224,38 @@ public class AppDb extends SQLiteOpenHelper {
         return getWritableDatabase().insert("review_items", null, v);
     }
 
-    /** Re-inserts a memory fact with its original timestamp (backup restore). */
+    /**
+     * Re-inserts a memory fact with its original timestamp (backup
+     * restore). A fact that duplicates one already restored/stored
+     * merges into that row instead of duplicating it (fullest wording
+     * kept, earliest timestamp kept); returns the existing row id
+     * then, so restore counts based on row creation should compare
+     * against a pre-restore snapshot if they need exact numbers.
+     */
     public long restoreMemory(String fact, long created) {
+        synchronized (MEMORY_LOCK) {
+            return restoreMemoryLocked(fact, created);
+        }
+    }
+
+    private long restoreMemoryLocked(String fact, long created) {
+        String clean = fact == null ? "" : fact.trim();
+        if (clean.isEmpty()) return -1;
+        Fact existing = findDuplicateMemory(clean, listMemory());
+        if (existing != null) {
+            ContentValues v = new ContentValues();
+            if (isFullerFact(clean, existing.fact)) v.put("fact", clean);
+            if (created > 0 && created < existing.created) {
+                v.put("created", created);
+            }
+            if (v.size() > 0) {
+                getWritableDatabase().update("memory", v, "id=?",
+                        new String[]{String.valueOf(existing.id)});
+            }
+            return existing.id;
+        }
         ContentValues v = new ContentValues();
-        v.put("fact", fact);
+        v.put("fact", clean);
         v.put("created", created);
         return getWritableDatabase().insert("memory", null, v);
     }

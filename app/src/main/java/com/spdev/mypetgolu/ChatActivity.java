@@ -122,6 +122,9 @@ public class ChatActivity extends Activity {
         userDb = new UserDb(this);
 
         chatId = getIntent().getLongExtra("chat_id", -1);
+        // v0.12.0: this chat's own wallpaper drives its colours
+        // (before any view is built; platform theme already set).
+        Ui.applyChatTheme(this, chatId);
         chat = db.getChat(chatId);
         if (chat == null) {
             finish();
@@ -147,6 +150,16 @@ public class ChatActivity extends Activity {
         // line 2 = the AI config chips (model, skill, API).
         LinearLayout bar = Ui.topBar(this, chat.title);
         chatTitleView = (TextView) bar.findViewWithTag("topbar_title");
+        // v0.12.0 palette button (code-drawn, no emoji): pick this
+        // chat's preset colour wallpaper.
+        PaletteIconView paletteBtn = new PaletteIconView(this, Ui.ACCENT_DARK);
+        paletteBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickChatWallpaper();
+            }
+        });
+        bar.addView(paletteBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
 
         LinearLayout chipBar = new LinearLayout(this);
@@ -473,7 +486,7 @@ public class ChatActivity extends Activity {
 
     private void refreshHeader() {
         if (chatTitleView != null) chatTitleView.setText(chat.title);
-        modelBtn.setText(chat.model == null ? Prefs.getAgentModel(this) : chat.model);
+        modelBtn.setText(chat.model == null ? Prefs.getTaskModel(this, Prefs.TASK_CHATS) : chat.model);
         skillBtn.setText(currentSkillLabel());
         apiBtn.setText(currentApiLabel());
     }
@@ -495,7 +508,7 @@ public class ChatActivity extends Activity {
             if (k != null && !k.trim().isEmpty()) return k;
             // the picked key was deleted: fall back to the default key
         }
-        return Prefs.getApiKey(this);
+        return Prefs.getTaskApiKey(this, Prefs.TASK_CHATS);
     }
 
     /** Same radio-list pattern as "Pick a model": one key per row, label + masked key. */
@@ -525,6 +538,31 @@ public class ChatActivity extends Activity {
                 refreshHeader();
             }
         });
+    }
+
+    /** Per-chat preset colour wallpaper picker (v0.12.0). */
+    private void pickChatWallpaper() {
+        final String[] names = new String[ThemeWallpaper.PRESETS.length + 1];
+        names[0] = "Default (new-chat / theme)";
+        for (int i = 0; i < ThemeWallpaper.PRESETS.length; i++) {
+            names[i + 1] = ThemeWallpaper.PRESETS[i].name;
+        }
+        String cur = ThemeWallpaper.chatWallpaperId(this, chatId);
+        int checked = 0;
+        for (int i = 0; i < ThemeWallpaper.PRESETS.length; i++) {
+            if (ThemeWallpaper.PRESETS[i].id.equals(cur)) checked = i + 1;
+        }
+        Ui.singleChoice(this, "Chat wallpaper", names, checked,
+                new Ui.ChoiceCallback() {
+                    @Override
+                    public void onChoice(int index) {
+                        String id = index == 0 ? ""
+                                : ThemeWallpaper.PRESETS[index - 1].id;
+                        ThemeWallpaper.setChatWallpaper(
+                                ChatActivity.this, chatId, id);
+                        recreate();
+                    }
+                });
     }
 
     private void pickModel() {
@@ -949,7 +987,7 @@ public class ChatActivity extends Activity {
         final List<AppDb.Skill> skills = currentSkills();
         final String systemPrompt = Skills.effectivePrompt(this, db, skills);
         final boolean jsonMode = Skills.needsJsonMode(skills);
-        final String model = chat.model == null ? Prefs.getAgentModel(this) : chat.model;
+        final String model = chat.model == null ? Prefs.getTaskModel(this, Prefs.TASK_CHATS) : chat.model;
         final String apiKey = resolveChatApiKey();
         final List<UserDb.UserFile> files = new ArrayList<>(attachedFiles);
         final List<AiDb.Item> items = new ArrayList<>(attachedItems);
@@ -1358,7 +1396,7 @@ public class ChatActivity extends Activity {
         scrollToBottom();
         setBusy(true);
         replyAsVoice = true;
-        final String model = chat.model == null ? Prefs.getAgentModel(this) : chat.model;
+        final String model = chat.model == null ? Prefs.getTaskModel(this, Prefs.TASK_CHATS) : chat.model;
         final String apiKey = resolveChatApiKey();
         final String systemPrompt = Skills.effectivePrompt(this, db, currentSkills());
         new Thread(new Runnable() {

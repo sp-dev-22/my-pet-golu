@@ -49,10 +49,21 @@ import java.util.Locale;
  *
  * Recognition is Hindi first (hi-IN, with en-IN as an additional
  * language where the recognizer supports it). If the phone reports
- * the Hindi language pack missing/unavailable, the session is retried
- * once automatically in en-IN. setPreferOffline(true) asks the
- * recognizer to prefer on-device recognition (PlayActivity uses it;
- * Talk leaves it off for better Hinglish accuracy online).
+ * a language pack missing/unavailable, the session is retried
+ * automatically: en-IN next, and - crucially - if on-device
+ * (offline) recognition was requested, the offline preference is
+ * then dropped and hi-IN/en-IN are retried online, exactly the
+ * configuration Talk/Chats use. A phone with no downloaded offline
+ * Hindi pack therefore no longer reports a false "voice pack nahi
+ * hai" while the same mic works everywhere else in the app; that
+ * message only appears after every language, offline and online,
+ * has genuinely failed. setPreferOffline(true) merely asks the
+ * recognizer to prefer on-device recognition first.
+ *
+ * setNoSpeechTimeoutMs(ms) optionally bounds silence: if no speech
+ * is detected within that window the mic turns itself off and the
+ * engine returns to IDLE with a friendly error (Play uses it, so a
+ * tap-to-speak session never hangs open).
  *
  * TTS picks hi-IN when the text contains Devanagari and en-IN
  * otherwise (Roman Hinglish reads far better with an Indian-English
@@ -111,6 +122,12 @@ public class VoiceEngine {
     private int state = STATE_IDLE;
     private boolean shutdown = false;
     private boolean preferOffline = false;
+    /** Offline preference for the current session; dropped on fallback. */
+    private boolean sessionPreferOffline = false;
+    private boolean offlineFallbackTried = false;
+    /** 0 = disabled; see setNoSpeechTimeoutMs. */
+    private long noSpeechTimeoutMs = 0L;
+    private boolean speechDetected = false;
 
     // ---- recognizer session ----
     private SpeechRecognizer recognizer;
@@ -135,6 +152,19 @@ public class VoiceEngine {
         @Override
         public void run() {
             if (state == STATE_LISTENING) stopListeningInternal();
+        }
+    };
+
+    /** No speech heard in time: mic off, back to IDLE, friendly error. */
+    private final Runnable noSpeechWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (state != STATE_LISTENING || speechDetected) return;
+            listenGeneration++;
+            main.removeCallbacks(listenWatchdog);
+            destroyRecognizer();
+            setState(STATE_IDLE);
+            fireError("Kuch suna nahi. Mic dabakar phir se bolo.");
         }
     };
 
@@ -194,6 +224,16 @@ public class VoiceEngine {
         return preferOffline;
     }
 
+    /**
+     * If > 0, a listening session in which no speech is detected
+     * (no beginning-of-speech, no partial result) within this many
+     * milliseconds is cancelled back to IDLE with an error, instead
+     * of leaving the mic open. 0 (default) disables it.
+     */
+    public void setNoSpeechTimeoutMs(long ms) {
+        noSpeechTimeoutMs = Math.max(0L, ms);
+    }
+
     public void setPitch(float pitch) {
         this.pitch = Math.max(0.5f, Math.min(2.0f, pitch));
         if (ttsReady && tts != null) tts.setPitch(this.pitch);
@@ -239,6 +279,8 @@ public class VoiceEngine {
                     return;
                 }
                 languageFallbackTried = false;
+                offlineFallbackTried = false;
+                sessionPreferOffline = preferOffline;
                 listenLanguage = "hi-IN";
                 beginListeningSession();
             }
@@ -271,6 +313,7 @@ public class VoiceEngine {
                 listenGeneration++;
                 main.removeCallbacks(listenWatchdog);
                 main.removeCallbacks(processWatchdog);
+                main.removeCallbacks(noSpeechWatchdog);
                 destroyRecognizer();
                 setState(STATE_IDLE);
             }
@@ -280,6 +323,7 @@ public class VoiceEngine {
     private void beginListeningSession() {
         destroyRecognizer();
         lastPartial = "";
+        speechDetected = false;
         smoothedLevel = 0f;
         final int gen = ++listenGeneration;
         try {
@@ -298,6 +342,9 @@ public class VoiceEngine {
 
             @Override
             public void onBeginningOfSpeech() {
+                if (!isCurrentSession(gen)) return;
+                speechDetected = true;
+                main.removeCallbacks(noSpeechWatchdog);
             }
 
             @Override
@@ -319,6 +366,7 @@ public class VoiceEngine {
             public void onEndOfSpeech() {
                 if (!isCurrentSession(gen) || state != STATE_LISTENING) return;
                 main.removeCallbacks(listenWatchdog);
+                main.removeCallbacks(noSpeechWatchdog);
                 setState(STATE_PROCESSING);
                 armProcessWatchdog(PROCESS_TIMEOUT_MS);
             }
@@ -335,6 +383,7 @@ public class VoiceEngine {
                 String text = firstResult(results);
                 main.removeCallbacks(listenWatchdog);
                 main.removeCallbacks(processWatchdog);
+                main.removeCallbacks(noSpeechWatchdog);
                 destroyRecognizer();
                 setState(STATE_IDLE);
                 if (text != null && !text.trim().isEmpty()) {
@@ -351,6 +400,10 @@ public class VoiceEngine {
                 if (!isCurrentSession(gen) || state != STATE_LISTENING) return;
                 String text = firstResult(partialResults);
                 if (text == null) return;
+                if (!text.trim().isEmpty()) {
+                    speechDetected = true;
+                    main.removeCallbacks(noSpeechWatchdog);
+                }
                 lastPartial = text;
                 if (listener != null) listener.onPartial(text);
             }
@@ -381,7 +434,7 @@ public class VoiceEngine {
         intent.putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                 1400L);
-        if (preferOffline) {
+        if (sessionPreferOffline) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
 
@@ -397,10 +450,15 @@ public class VoiceEngine {
         }
         main.removeCallbacks(listenWatchdog);
         main.postDelayed(listenWatchdog, LISTEN_TIMEOUT_MS);
+        main.removeCallbacks(noSpeechWatchdog);
+        if (noSpeechTimeoutMs > 0) {
+            main.postDelayed(noSpeechWatchdog, noSpeechTimeoutMs);
+        }
     }
 
     private void stopListeningInternal() {
         main.removeCallbacks(listenWatchdog);
+        main.removeCallbacks(noSpeechWatchdog);
         setState(STATE_PROCESSING);
         armProcessWatchdog(STOP_RESULT_TIMEOUT_MS);
         if (recognizer != null) {
@@ -415,17 +473,36 @@ public class VoiceEngine {
     private void handleRecognitionError(int error) {
         main.removeCallbacks(listenWatchdog);
         main.removeCallbacks(processWatchdog);
+        main.removeCallbacks(noSpeechWatchdog);
 
-        // Hindi pack missing on this phone: retry once in en-IN
-        // before bothering the user. The user has not spoken yet in
-        // this case (the error fires at session start), so the retry
-        // is invisible apart from a brief pause.
-        if ((error == ERR_LANGUAGE_NOT_SUPPORTED
-                || error == ERR_LANGUAGE_UNAVAILABLE)
-                && !languageFallbackTried
+        // Language-pack ladder, all before bothering the user (the
+        // error fires at session start, before they have spoken, so
+        // each retry is invisible apart from a brief pause):
+        //   hi-IN -> en-IN -> [drop offline] -> hi-IN -> en-IN
+        // The offline drop is the Play fix: EXTRA_PREFER_OFFLINE on
+        // a phone with no downloaded offline pack makes BOTH
+        // languages report unavailable, even though online
+        // recognition (Talk/Chats) works fine on the same phone.
+        boolean languageError = error == ERR_LANGUAGE_NOT_SUPPORTED
+                || error == ERR_LANGUAGE_UNAVAILABLE;
+        if (languageError && !languageFallbackTried
                 && "hi-IN".equals(listenLanguage)) {
             languageFallbackTried = true;
             listenLanguage = "en-IN";
+            beginListeningSession();
+            return;
+        }
+        if ((languageError
+                || error == SpeechRecognizer.ERROR_NETWORK
+                || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+                && sessionPreferOffline && !offlineFallbackTried) {
+            // Offline pack missing (it surfaces as a language error
+            // on some phones, a network error on others): retry
+            // online from hi-IN, the exact Talk/Chats configuration.
+            offlineFallbackTried = true;
+            sessionPreferOffline = false;
+            languageFallbackTried = false;
+            listenLanguage = "hi-IN";
             beginListeningSession();
             return;
         }
@@ -457,10 +534,9 @@ public class VoiceEngine {
                 return "Kuch suna nahi. Mic dabakar bolo.";
             case SpeechRecognizer.ERROR_NETWORK:
             case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                return preferOffline
-                        ? "Offline voice pack nahi mila. Option tap karke jawab do, "
-                        + "ya Settings mein offline Hindi download karo."
-                        : "Internet nahi mil raha, isliye sun nahi paya. "
+                // Reaching here means the online retry (if any) also
+                // failed, so this is a real connectivity problem.
+                return "Internet nahi mil raha, isliye sun nahi paya. "
                         + "Connection check karke phir try karo.";
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
                 return "Microphone permission chahiye. Settings mein mic allow karo.";
@@ -472,8 +548,10 @@ public class VoiceEngine {
                 return "Voice server busy hai. Thodi der baad phir try karo.";
             case ERR_LANGUAGE_NOT_SUPPORTED:
             case ERR_LANGUAGE_UNAVAILABLE:
-                return "Is phone par Hindi/English voice pack nahi hai. "
-                        + "Option tap karke jawab do.";
+                // Only after hi-IN and en-IN failed both offline
+                // (when requested) and online: genuinely unavailable.
+                return "Voice recognition is phone par available nahi "
+                        + "ho paya. Option tap karke jawab do.";
             default:
                 return "Sun nahi paya. Mic dabakar phir se bolo.";
         }
@@ -554,6 +632,7 @@ public class VoiceEngine {
                     listenGeneration++;
                     main.removeCallbacks(listenWatchdog);
                     main.removeCallbacks(processWatchdog);
+                    main.removeCallbacks(noSpeechWatchdog);
                     destroyRecognizer();
                 }
                 // Replace any current utterance, settling its waiter.
@@ -616,6 +695,7 @@ public class VoiceEngine {
                 speakGeneration++;
                 main.removeCallbacks(listenWatchdog);
                 main.removeCallbacks(processWatchdog);
+                main.removeCallbacks(noSpeechWatchdog);
                 main.removeCallbacks(speakingWatchdog);
                 main.removeCallbacks(speakingLevelPulse);
                 destroyRecognizer();
@@ -644,6 +724,7 @@ public class VoiceEngine {
                 speakGeneration++;
                 main.removeCallbacks(listenWatchdog);
                 main.removeCallbacks(processWatchdog);
+                main.removeCallbacks(noSpeechWatchdog);
                 main.removeCallbacks(speakingWatchdog);
                 main.removeCallbacks(speakingLevelPulse);
                 destroyRecognizer();

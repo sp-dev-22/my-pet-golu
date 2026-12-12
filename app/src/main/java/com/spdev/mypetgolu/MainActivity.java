@@ -8,7 +8,6 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -31,7 +30,7 @@ public class MainActivity extends Activity {
     // can rebuild it when Settings changed them while Home sat in the
     // back stack (Ui's palette is process-wide, hence per-instance flags).
     private boolean nightAtCreate = false;
-    private int accentAtCreate = 0;
+    private String themeAtCreate = "";
 
     // ------------------------------------------------------------- lifecycle
 
@@ -40,10 +39,11 @@ public class MainActivity extends Activity {
         // Night mode: must run before super.onCreate (see Ui.applyTheme).
         Ui.applyTheme(this);
         nightAtCreate = Ui.isNight(this);
-        accentAtCreate = Prefs.getAccentIndex(this);
+        themeAtCreate = ThemeWallpaper.globalThemeId(this);
         super.onCreate(savedInstanceState);
-        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        // v0.12.0 status-bar fix: no fullscreen flag (it hid/mismatched
+        // the bar); bar matches theme with correct icon contrast.
+        Ui.applyStatusBar(this);
 
         // seed the built-in skills once, off the UI thread (the version
         // flags re-run seeding once on existing installs for new skills
@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         // Night mode or accent may have changed while this home screen
         // sat in the back stack: rebuild it in the new palette.
         if (avatar != null && (Ui.isNight(this) != nightAtCreate
-                || Prefs.getAccentIndex(this) != accentAtCreate)) {
+                || !ThemeWallpaper.globalThemeId(this).equals(themeAtCreate))) {
             recreate();
             return;
         }
@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Ui.BG);
+        root.setBackground(ThemeWallpaper.isNone(Ui.currentPreset.id) ? new android.graphics.drawable.ColorDrawable(Ui.BG) : ThemeWallpaper.gradient(Ui.currentPreset, Ui.isPaletteNight()));
 
         // Column: the avatar gets all the space ABOVE the bottom panel,
         // so he is never hidden under the buttons.
@@ -189,15 +189,24 @@ public class MainActivity extends Activity {
         row3.setOrientation(LinearLayout.HORIZONTAL);
         row3.addView(navButton("Skills", SkillsActivity.class));
         row3.addView(navButton("Memory", MemoryActivity.class));
-        row3.addView(navButton("Review", ReviewActivity.class));
+        row3.addView(navButton("Themes", ThemesActivity.class));
         panel.addView(row3);
 
+        // v0.12.0: Stats / Doubts / Revision moved Library -> Home;
+        // "Review" renamed "Revision" everywhere user-facing.
         LinearLayout row4 = new LinearLayout(this);
         row4.setOrientation(LinearLayout.HORIZONTAL);
-        row4.addView(navButton("Reminders", RemindersActivity.class));
-        row4.addView(navButton("Schedules", SchedulesActivity.class));
-        row4.addView(navButton("Settings", SettingsActivity.class));
+        row4.addView(navButton("Revision", ReviewActivity.class));
+        row4.addView(navButton("Stats", StatsActivity.class));
+        row4.addView(navButton("Doubts", DoubtsActivity.class));
         panel.addView(row4);
+
+        LinearLayout row5 = new LinearLayout(this);
+        row5.setOrientation(LinearLayout.HORIZONTAL);
+        row5.addView(navButton("Reminders", RemindersActivity.class));
+        row5.addView(navButton("Schedules", SchedulesActivity.class));
+        row5.addView(navButton("Settings", SettingsActivity.class));
+        panel.addView(row5);
 
         return panel;
     }

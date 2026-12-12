@@ -7,8 +7,11 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.TextUtils;
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,10 +30,20 @@ import java.util.Locale;
  * There is NO default quiz (v0.11.1): the Play screen first asks
  * the student to choose a premade quiz from the Library (quizzes
  * saved there by the Quiz Maker skill in Chats, AiDb KIND_QUIZ).
- * Only the chosen quiz runs - question and options read aloud by
- * TTS, answer by voice (on-device recognition preferred) or by
- * tapping an option; the tap fallback is always visible, so the
- * game works even with no mic permission and no voice pack.
+ * Only the chosen quiz runs. Two voice buttons (v0.12.0): a
+ * listen toggle (question/answer read aloud by TTS, on/off,
+ * persisted as "play_listen_on") and a tap-to-speak mic. The mic
+ * NEVER auto-starts - not after the question, not on resume; it
+ * opens only when the student taps it, and if no speech is heard
+ * it turns itself off again (VoiceEngine no-speech timeout),
+ * leaving the always-visible tap-an-option fallback.
+ *
+ * Recognition uses the exact same configuration as Talk/Chats
+ * (preferOffline OFF). Play used to force on-device recognition,
+ * which on a phone with no downloaded offline Hindi pack failed
+ * with a false "voice pack nahi hai" even though the mic worked
+ * everywhere else; VoiceEngine additionally falls back from
+ * offline to online before ever reporting a pack missing.
  * Spoken answers are matched by letter (A/B/C/D), number (1-4,
  * ek/do/teen/chaar, pehla/dusra/...), or fuzzy option text.
  * When the Library has no quiz, Play shows a clear empty state
@@ -76,13 +89,18 @@ public class PlayActivity extends Activity {
     private LinearLayout body;
     private TextView statusView;
     private TextView micBtn;
+    private TextView listenBtn;
+    /** TTS question/answer readout on/off ("play_listen_on"). */
+    private boolean listenOn = true;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView scoreView;
     private final List<TextView> optionBtns = new ArrayList<>();
 
     private boolean destroyed = false;
     private boolean paused = false;
     private int phase = PHASE_MENU;
-    private boolean pendingQuizStart = false;
+    /** Mic tap is waiting on the permission dialog. */
+    private boolean pendingMicStart = false;
 
     private List<Question> questions = new ArrayList<>();
     private String quizSource = "";
@@ -101,12 +119,20 @@ public class PlayActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        Ui.applyTheme(this);
+        Ui.applyTheme(this, "play");
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         aiDb = new AiDb(this);
+        listenOn = getSharedPreferences("golu_study", Context.MODE_PRIVATE)
+                .getBoolean("play_listen_on", true);
         engine = new VoiceEngine(this, engineListener);
-        engine.setPreferOffline(true); // offline game: on-device STT
+        // Same STT config as Talk/Chats. Forcing offline recognition
+        // here was the false "voice pack nahi hai" bug: no offline
+        // Hindi pack is downloaded on this phone, while online
+        // recognition works fine.
+        engine.setPreferOffline(false);
+        // Tap-to-speak only, and silence turns the mic back off.
+        engine.setNoSpeechTimeoutMs(8000L);
         setContentView(buildUi());
         renderMenu();
     }
@@ -121,6 +147,15 @@ public class PlayActivity extends Activity {
             logo.onResume();
         }
         if (!wasPaused || destroyed) return;
+        if (pendingMicStart) {
+            // Permission was granted while paused; honour the mic
+            // tap that asked for it.
+            pendingMicStart = false;
+            if (phase == PHASE_AWAITING_ANSWER) {
+                beginListening();
+                return;
+            }
+        }
         if (phase == PHASE_MENU) {
             // Back from the Library (or anywhere): a quiz may have
             // been added meanwhile, so rebuild the picker.
@@ -142,6 +177,7 @@ public class PlayActivity extends Activity {
     @Override
     protected void onPause() {
         paused = true;
+        handler.removeCallbacksAndMessages(null);
         if (engine != null) engine.stopAll();
         if (logo != null) logo.onPause();
         super.onPause();
@@ -150,6 +186,7 @@ public class PlayActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        handler.removeCallbacksAndMessages(null);
         if (engine != null) engine.shutdown();
         super.onDestroy();
     }
@@ -162,11 +199,27 @@ public class PlayActivity extends Activity {
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (!granted) {
+            pendingMicStart = false;
             Ui.toast(this, "Mic off hai - option tap karke khelo");
+            if (phase == PHASE_AWAITING_ANSWER) {
+                setStatus("Option tap karke jawab do");
+            }
+            refreshControls();
+            return;
         }
-        if (pendingQuizStart) {
-            pendingQuizStart = false;
-            startQuiz();
+        if (pendingMicStart) {
+            // The student tapped the mic before the dialog; honour
+            // that tap now (this is not an auto-start). If the
+            // permission dialog paused us, onResume honours it.
+            if (phase == PHASE_SPEAKING_QUESTION) {
+                turnSeq++;
+                engine.stopAll();
+                phase = PHASE_AWAITING_ANSWER;
+            }
+            if (!paused) {
+                pendingMicStart = false;
+                if (phase == PHASE_AWAITING_ANSWER) beginListening();
+            }
         }
     }
 
@@ -207,12 +260,30 @@ public class PlayActivity extends Activity {
         LinearLayout micRow = new LinearLayout(this);
         micRow.setOrientation(LinearLayout.HORIZONTAL);
         micRow.setGravity(Gravity.CENTER);
-        micRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 18));
+        micRow.setPadding(Ui.dp(this, 14), Ui.dp(this, 4),
+                Ui.dp(this, 14), Ui.dp(this, 18));
+
+        // (a) Listen toggle: TTS reads the question/answer aloud.
+        listenBtn = Ui.button(this, "\uD83D\uDD0A  Awaaz: ON", Ui.ACCENT);
+        listenBtn.setContentDescription("Question sunna on ya off");
+        listenBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onListenToggled();
+            }
+        });
+        LinearLayout.LayoutParams listenLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        listenLp.rightMargin = Ui.dp(this, 12);
+        micRow.addView(listenBtn, listenLp);
+
+        // (b) Tap-to-speak mic. Never auto-starts.
         micBtn = new TextView(this);
         micBtn.setText("\uD83C\uDFA4");
         micBtn.setTextSize(28f);
         micBtn.setGravity(Gravity.CENTER);
         micBtn.setBackground(Ui.pill(this, Ui.ACCENT, 0, 40));
+        micBtn.setContentDescription("Mic dabakar jawab bolo");
         micBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -358,15 +429,8 @@ public class PlayActivity extends Activity {
         if (quiz == null) return;
         selectedQuizId = quiz.id;
         selectedQuizTitle = quiz.title == null ? "" : quiz.title;
-        if (!hasMicPermission() && Build.VERSION.SDK_INT >= 23) {
-            // Voice is the main input, but a denial must not block
-            // the game: onRequestPermissionsResult starts it anyway
-            // and the tap fallback takes over.
-            pendingQuizStart = true;
-            requestPermissions(
-                    new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-            return;
-        }
+        // No mic permission prompt here: the mic only opens on an
+        // explicit mic tap, and permission is asked at that point.
         startQuiz();
     }
 
@@ -513,6 +577,15 @@ public class PlayActivity extends Activity {
         if (destroyed || paused || pos >= questions.size()) return;
         final Question q = questions.get(pos);
         final int turn = ++turnSeq;
+        if (!listenOn) {
+            // Readout off: straight to answering, mic stays off
+            // until tapped.
+            phase = PHASE_AWAITING_ANSWER;
+            setStatus("Sawal padho, phir mic dabakar jawab do "
+                    + "ya option tap karo");
+            refreshControls();
+            return;
+        }
         phase = PHASE_SPEAKING_QUESTION;
         setStatus("Sawal suno... (mic dabao = seedha jawab do)");
         refreshControls();
@@ -524,7 +597,7 @@ public class PlayActivity extends Activity {
             spoken.append(". Option ").append("ABCD".charAt(i))
                     .append(", ").append(q.options[i]);
         }
-        spoken.append(". Apna jawab bolo, ya option tap karo.");
+        spoken.append(". Jawab dene ke liye mic dabao, ya option tap karo.");
 
         engine.speak(spoken.toString(), new Runnable() {
             @Override
@@ -532,15 +605,74 @@ public class PlayActivity extends Activity {
                 if (destroyed || paused || turn != turnSeq) return;
                 if (phase != PHASE_SPEAKING_QUESTION) return;
                 phase = PHASE_AWAITING_ANSWER;
-                if (hasMicPermission()) {
-                    setStatus("Ab jawab bolo - A, B, C ya D");
-                    engine.startListening();
-                } else {
-                    setStatus("Option tap karke jawab do");
-                }
+                // Mic does NOT auto-start: tap-to-speak only.
+                setStatus("Mic dabakar jawab do - A, B, C ya D - "
+                        + "ya option tap karo");
                 refreshControls();
             }
         });
+    }
+
+    /** Listen toggle: TTS readout of question/answer on or off. */
+    private void onListenToggled() {
+        listenOn = !listenOn;
+        getSharedPreferences("golu_study", Context.MODE_PRIVATE)
+                .edit().putBoolean("play_listen_on", listenOn).apply();
+        refreshControls();
+        if (!listenOn) {
+            if (phase == PHASE_SPEAKING_QUESTION) {
+                // Stop reading; wait for a mic tap / option tap.
+                turnSeq++;
+                engine.stopAll();
+                phase = PHASE_AWAITING_ANSWER;
+                setStatus("Awaaz band. Mic dabakar jawab do "
+                        + "ya option tap karo");
+                refreshControls();
+            } else if (phase == PHASE_SPEAKING_FEEDBACK) {
+                turnSeq++;
+                engine.stopAll();
+                nextQuestion();
+            } else if (phase == PHASE_END) {
+                turnSeq++;
+                engine.stopAll();
+                refreshControls();
+            } else {
+                setStatus("Awaaz band hai - sawal padhkar jawab do");
+            }
+            return;
+        }
+        // Turning readout on: read the current question aloud,
+        // unless the mic is live (never talk over the student).
+        if (phase == PHASE_AWAITING_ANSWER
+                && engine.getState() == VoiceEngine.STATE_IDLE
+                && pos < questions.size()) {
+            speakCurrentQuestion();
+        } else if (phase == PHASE_MENU) {
+            setStatus("Awaaz on hai - quiz chuno, sawal sunaya jayega");
+        } else if (phase == PHASE_END) {
+            setStatus("Awaaz on hai");
+        }
+    }
+
+    /** Opens the mic for an answer. Only ever called from a tap. */
+    private void beginListening() {
+        if (destroyed || paused) return;
+        if (!hasMicPermission()) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                pendingMicStart = true;
+                requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQ_MIC);
+            } else {
+                setStatus("Option tap karke jawab do");
+            }
+            refreshControls();
+            return;
+        }
+        phase = PHASE_AWAITING_ANSWER;
+        setStatus("Jawab bolo - A, B, C ya D");
+        engine.startListening();
+        refreshControls();
     }
 
     private void onMicTapped() {
@@ -560,14 +692,7 @@ public class PlayActivity extends Activity {
             turnSeq++;
             engine.stopAll();
             phase = PHASE_AWAITING_ANSWER;
-            if (hasMicPermission()) {
-                setStatus("Ab jawab bolo - A, B, C ya D");
-                engine.startListening();
-            } else if (Build.VERSION.SDK_INT >= 23) {
-                requestPermissions(
-                        new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-            }
-            refreshControls();
+            beginListening();
             return;
         }
         if (phase == PHASE_SPEAKING_FEEDBACK) {
@@ -578,16 +703,7 @@ public class PlayActivity extends Activity {
         }
         if (phase == PHASE_AWAITING_ANSWER
                 && state == VoiceEngine.STATE_IDLE) {
-            if (!hasMicPermission()) {
-                if (Build.VERSION.SDK_INT >= 23) {
-                    requestPermissions(new String[]{
-                            Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-                }
-                return;
-            }
-            setStatus("Jawab bolo - A, B, C ya D");
-            engine.startListening();
-            refreshControls();
+            beginListening();
         }
     }
 
@@ -606,8 +722,8 @@ public class PlayActivity extends Activity {
         Question q = questions.get(pos);
         int index = matchAnswer(text, q.options);
         if (index < 0) {
-            setStatus("Samajh nahi aaya. A, B, C ya D bolo, "
-                    + "ya option tap karo. Mic dabakar phir bolo.");
+            setStatus("Samajh nahi aaya. Mic dabakar A, B, C ya D bolo, "
+                    + "ya option tap karo.");
             refreshControls();
             return;
         }
@@ -658,6 +774,19 @@ public class PlayActivity extends Activity {
             }
             setStatus("Galat. Sahi: " + "ABCD".charAt(q.correctIndex)
                     + ". " + q.options[q.correctIndex]);
+        }
+        if (!listenOn) {
+            // No readout: show the coloured result briefly, then
+            // move on. Mic tap during the pause skips ahead.
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (destroyed || paused || turn != turnSeq) return;
+                    if (phase != PHASE_SPEAKING_FEEDBACK) return;
+                    nextQuestion();
+                }
+            }, 1500L);
+            return;
         }
         engine.speak(feedback, new Runnable() {
             @Override
@@ -748,7 +877,7 @@ public class PlayActivity extends Activity {
 
         setStatus("Quiz khatm. Score: " + score + " / " + total);
         refreshControls();
-        if (!paused && !destroyed) {
+        if (listenOn && !paused && !destroyed) {
             engine.speak("Quiz khatm! Tumhara score hai " + score
                     + " out of " + total + ". "
                     + (percent >= 80 ? "Bahut badhiya!"
@@ -764,6 +893,12 @@ public class PlayActivity extends Activity {
     }
 
     private void refreshControls() {
+        if (listenBtn != null) {
+            listenBtn.setText(listenOn
+                    ? "\uD83D\uDD0A  Awaaz: ON" : "\uD83D\uDD07  Awaaz: OFF");
+            listenBtn.setBackground(Ui.pill(this,
+                    listenOn ? Ui.ACCENT : Ui.MUTED, 0, 14));
+        }
         if (micBtn == null || engine == null) return;
         int state = engine.getState();
         if (phase == PHASE_MENU || phase == PHASE_END) {
@@ -823,7 +958,10 @@ public class PlayActivity extends Activity {
         @Override
         public void onError(String message) {
             if (destroyed || paused) return;
-            if (phase == PHASE_AWAITING_ANSWER) {
+            // Engine is IDLE again (incl. no-speech timeout): the
+            // student can tap the mic again or tap an option.
+            if (phase == PHASE_AWAITING_ANSWER
+                    && !message.contains("Option tap")) {
                 setStatus(message + " Option tap bhi kar sakte ho.");
             } else {
                 setStatus(message);

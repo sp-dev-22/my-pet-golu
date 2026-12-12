@@ -1,12 +1,15 @@
 package com.spdev.mypetgolu;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
@@ -49,8 +52,31 @@ import javax.net.ssl.SSLSocketFactory;
  *   <- {"goAway": {...}} / {"sessionResumptionUpdate": {newHandle}}
  *
  * Playback runs on its own thread from a queue so a slow AudioTrack
- * write never blocks socket reads or tool calls. "interrupted" flushes
- * the queue at once (barge-in). Tool calls run on a single executor
+ * write never blocks socket reads or tool calls.
+ *
+ * Barge-in (v0.12.0) does not wait for the server alone - that was
+ * the bug: the user spoke over Golu and Golu kept talking. Three
+ * detectors now stop playback locally and immediately: the server's
+ * "interrupted" flag, the server's input transcription arriving
+ * while Golu is speaking, and a local mic-energy VAD (sustained loud
+ * speech while playback is audible). Stopping means: the queued
+ * audio is dropped, the AudioTrack buffer is flushed, the chunk
+ * currently being written is abandoned within one 20 ms slice
+ * (playback epoch check), and any further audio for that same turn
+ * is discarded until turnComplete / interrupted / a safety timeout,
+ * so the interrupted answer cannot resume. The mic keeps streaming
+ * to the server throughout (VOICE_COMMUNICATION source plus explicit
+ * echo-canceler / noise-suppressor effects when the phone offers
+ * them), so the server hears the interruption and answers the new
+ * question. Needs a phone test: VAD thresholds vs speaker echo vary
+ * by device and volume.
+ *
+ * Playback loudness is a user volume (0-100, persisted as the
+ * "live_volume" int in the "golu_study" prefs, default 80) mapped
+ * to a software gain of up to 3.2x through an asymptotic soft
+ * limiter that can never reach full scale, so louder never clips.
+ *
+ * Tool calls run on a single executor
  * thread, in order, and their responses carry the matching id/name.
  * On goAway the client reconnects once with the resumption handle
  * when the server gave one; mic/playback keep running across it.
@@ -69,13 +95,35 @@ public final class GeminiLiveClient {
     private static final int PLAY_RATE = 24000;
 
     /**
-     * Playback gain for the Live voice (v0.11.1: it was very quiet).
-     * Applied in software with a soft limiter (see applyGain), on top
-     * of routing playback as USAGE_MEDIA to the loudspeaker at full
-     * track volume - the old USAGE_VOICE_COMMUNICATION route used
-     * the quiet voice-call stream / earpiece path on many phones.
+     * Live volume (v0.12.0): persisted percent, mapped to software
+     * gain (see gainForVolumePercent) with a soft limiter (see
+     * applyGain), on top of routing playback as USAGE_MEDIA to the
+     * loudspeaker at full track volume - the old
+     * USAGE_VOICE_COMMUNICATION route used the quiet voice-call
+     * stream / earpiece path on many phones. Default 80% is about
+     * 2.3x gain, louder than the fixed 1.8x of v0.11.1; 100% is 3.2x.
      */
-    private static final float PLAYBACK_GAIN = 1.8f;
+    public static final int DEFAULT_VOLUME_PERCENT = 80;
+    private static final float MAX_PLAYBACK_GAIN = 3.2f;
+    private static final String PREFS_NAME = "golu_study";
+    private static final String PREF_LIVE_VOLUME = "live_volume";
+
+    // Local barge-in VAD: sustained loud mic energy while Golu is
+    // audible. 100 ms mic chunks, so 3 chunks = 300 ms of speech.
+    // Thresholds are deliberately well above residual speaker echo
+    // after echo cancellation; tune after phone testing if needed.
+    private static final double BARGE_RMS_THRESHOLD = 700.0;
+    private static final int BARGE_PEAK_THRESHOLD = 2500;
+    private static final int BARGE_CHUNKS_NEEDED = 3;
+    /** Ignore VAD for this long after playback starts (echo onset). */
+    private static final long BARGE_GRACE_MS = 350L;
+    /**
+     * After a local barge-in, discard the rest of that turn's audio
+     * for at most this long (turnComplete/interrupted normally end
+     * the discard much sooner; the cap stops a missing turnComplete
+     * from silencing the next answer).
+     */
+    private static final long BARGE_SUPPRESS_MAX_MS = 5000L;
 
     public interface Listener {
         /** Human status line: Connecting, Listening, Thinking, Speaking... */
@@ -104,6 +152,8 @@ public final class GeminiLiveClient {
 
     private final Context appContext;
     private final String apiKey;
+    /** Effective Live model (Prefs task model; LIVE_MODEL default). */
+    private final String model;
     private final String systemInstruction;
     private final String voiceName;
     private final JSONArray toolDeclarations;
@@ -129,16 +179,44 @@ public final class GeminiLiveClient {
     private Thread playThread;
     private Thread connectThread;
     private ExecutorService toolExecutor;
-    private final BlockingQueue<byte[]> playQueue = new LinkedBlockingQueue<>();
+    /** Queued audio tagged with its playback epoch (see flushPlayback). */
+    private static class QueuedAudio {
+        final byte[] pcm;
+        final int epoch;
+        QueuedAudio(byte[] pcm, int epoch) {
+            this.pcm = pcm;
+            this.epoch = epoch;
+        }
+    }
+
+    private final BlockingQueue<QueuedAudio> playQueue =
+            new LinkedBlockingQueue<>();
     private AudioManager audioManager;
     private int previousAudioMode = AudioManager.MODE_NORMAL;
     private boolean previousSpeakerphone = false;
+    private AcousticEchoCanceler echoCanceler;
+    private NoiseSuppressor noiseSuppressor;
 
-    public GeminiLiveClient(Context ctx, String apiKey, String systemInstruction,
+    // ---- playback volume / barge-in state ----
+    private volatile int volumePercent = DEFAULT_VOLUME_PERCENT;
+    /** Bumped on every flush; in-flight writes of older epochs abort. */
+    private volatile int playbackEpoch = 0;
+    /** Wall-clock estimate of when queued/buffered audio runs out. */
+    private volatile long playbackEndsAtMs = 0L;
+    private volatile long playbackStartedAtMs = 0L;
+    /** Discard incoming model audio while now < this (barge-in). */
+    private volatile long suppressAudioUntilMs = 0L;
+    private volatile int vadLoudChunks = 0; // mic thread; reset on flush
+
+    public GeminiLiveClient(Context ctx, String apiKey, String model,
+                            String systemInstruction,
                             String voiceName, JSONArray toolDeclarations,
                             ToolHandler toolHandler, Listener listener) {
         this.appContext = ctx.getApplicationContext();
         this.apiKey = apiKey == null ? "" : apiKey.trim();
+        this.model = model == null || model.trim().isEmpty()
+                ? LIVE_MODEL : model.trim();
+        this.volumePercent = loadSavedVolumePercent(appContext);
         this.systemInstruction = systemInstruction == null ? "" : systemInstruction;
         this.voiceName = voiceName == null || voiceName.isEmpty() ? "Puck" : voiceName;
         this.toolDeclarations = toolDeclarations;
@@ -162,6 +240,56 @@ public final class GeminiLiveClient {
         return muted;
     }
 
+    /** Effective model this session connects with. */
+    public String getModel() {
+        return model;
+    }
+
+    // ------------------------------------------------------------ volume
+
+    public static int loadSavedVolumePercent(Context ctx) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(
+                    PREFS_NAME, Context.MODE_PRIVATE);
+            int v = sp.getInt(PREF_LIVE_VOLUME, DEFAULT_VOLUME_PERCENT);
+            return Math.max(0, Math.min(100, v));
+        } catch (Exception e) {
+            return DEFAULT_VOLUME_PERCENT;
+        }
+    }
+
+    public static void saveVolumePercent(Context ctx, int percent) {
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(PREF_LIVE_VOLUME,
+                            Math.max(0, Math.min(100, percent)))
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Sets + persists the Live playback volume (0-100). Live-safe. */
+    public void setVolumePercent(int percent) {
+        volumePercent = Math.max(0, Math.min(100, percent));
+        saveVolumePercent(appContext, volumePercent);
+    }
+
+    public int getVolumePercent() {
+        return volumePercent;
+    }
+
+    /**
+     * Percent -> software gain. The 1.5 power curve gives fine
+     * control at low volume: 25% ~0.4x, 50% ~1.1x, 80% ~2.3x,
+     * 100% = 3.2x. 0% is true silence.
+     */
+    static float gainForVolumePercent(int percent) {
+        if (percent <= 0) return 0f;
+        float v = Math.min(100, percent) / 100f;
+        return MAX_PLAYBACK_GAIN * (float) Math.pow(v, 1.5);
+    }
+
     // ------------------------------------------------------------- lifecycle
 
     public void start() {
@@ -174,6 +302,10 @@ public final class GeminiLiveClient {
         running = true;
         setupDone = false;
         reconnectUsed = false;
+        playbackEpoch++;
+        playbackEndsAtMs = 0L;
+        suppressAudioUntilMs = 0L;
+        vadLoudChunks = 0;
         toolExecutor = Executors.newSingleThreadExecutor();
         startAudio();
         postStatus("Connecting to Gemini Live...");
@@ -288,7 +420,7 @@ public final class GeminiLiveClient {
 
     private JSONObject setupMessage() throws Exception {
         JSONObject setup = new JSONObject();
-        setup.put("model", "models/" + LIVE_MODEL);
+        setup.put("model", "models/" + model);
 
         JSONObject voice = new JSONObject();
         voice.put("voiceName", voiceName);
@@ -431,7 +563,7 @@ public final class GeminiLiveClient {
                         : err.optString("message", "");
                 postError("Gemini Live error"
                         + (m.isEmpty() ? "." : ": " + m)
-                        + "\n\nModel: " + LIVE_MODEL);
+                        + "\n\nModel: " + model);
                 stopFromWorker();
                 return;
             }
@@ -454,6 +586,9 @@ public final class GeminiLiveClient {
             }
             JSONObject toolCall = msg.optJSONObject("toolCall");
             if (toolCall != null) {
+                // A tool call is a new turn: audio after it is the
+                // spoken result, never the interrupted answer.
+                suppressAudioUntilMs = 0L;
                 handleToolCall(toolCall);
                 return;
             }
@@ -468,16 +603,38 @@ public final class GeminiLiveClient {
     }
 
     private void handleServerContent(JSONObject content) throws Exception {
-        if (content.optBoolean("interrupted", false)) {
+        boolean interrupted = content.optBoolean("interrupted", false);
+        if (interrupted) {
+            // Server confirms the barge-in: that generation is dead.
+            // Flush now, and stop discarding - audio in LATER
+            // messages belongs to the new turn. Audio inside THIS
+            // message is still the dead turn and is dropped below
+            // (the old code enqueued it right after flushing).
+            suppressAudioUntilMs = 0L;
             flushPlayback();
             postMouth(0f);
+            postTranscript(false, "", true); // commit partial line
             postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
             postState(muted ? JarvisLogoView.STATE_IDLE : JarvisLogoView.STATE_LISTENING);
         }
         JSONObject inputTr = content.optJSONObject("inputTranscription");
         if (inputTr != null) {
             String t = inputTr.optString("text", "");
-            if (!t.isEmpty()) postTranscript(true, t, false);
+            if (!t.isEmpty()) {
+                // The server is hearing the user while Golu is still
+                // audible: stop locally at once instead of waiting
+                // for "interrupted" to arrive. The 1.2 s guard keeps
+                // a late transcription fragment of the question Golu
+                // is already answering from cutting the answer off;
+                // the mic VAD covers interruptions before that.
+                long now = System.currentTimeMillis();
+                if (!interrupted && isPlaybackActive()
+                        && now - playbackStartedAtMs > 1200L
+                        && playbackEndsAtMs - now > 200L) {
+                    bargeInLocally();
+                }
+                postTranscript(true, t, false);
+            }
         }
         JSONObject outputTr = content.optJSONObject("outputTranscription");
         if (outputTr != null) {
@@ -494,13 +651,17 @@ public final class GeminiLiveClient {
                     JSONObject inline = part.optJSONObject("inlineData");
                     if (inline != null) {
                         String data = inline.optString("data", "");
-                        if (!data.isEmpty()) {
+                        if (!data.isEmpty() && !interrupted
+                                && !isSuppressingAudio()) {
                             byte[] pcm = Base64.decode(data, Base64.DEFAULT);
                             turnCompleteSeen = false;
-                            playQueue.offer(pcm);
+                            notePlaybackQueued(pcm.length);
+                            playQueue.offer(new QueuedAudio(pcm, playbackEpoch));
                             postStatus("Speaking...");
                             postState(JarvisLogoView.STATE_SPEAKING);
                         }
+                        // else: rest of an interrupted turn - discard
+                        // it so the old answer cannot resume.
                     }
                     String t = part.optString("text", "");
                     if (!t.isEmpty() && outputTr == null) {
@@ -509,16 +670,91 @@ public final class GeminiLiveClient {
                 }
             }
         }
-        if (content.optBoolean("turnComplete", false)
-                || content.optBoolean("generationComplete", false)) {
+        if (content.optBoolean("generationComplete", false)) {
+            // Generation finished; audio for the turn may still be
+            // streaming, so this neither commits the transcript nor
+            // ends barge-in suppression. Only turnComplete does.
             turnCompleteSeen = true;
+        }
+        if (content.optBoolean("turnComplete", false)) {
+            turnCompleteSeen = true;
+            suppressAudioUntilMs = 0L;
             postTranscript(false, "", true);
-            if (playQueue.isEmpty()) {
+            if (playQueue.isEmpty() && !isPlaybackActive()) {
                 postMouth(0f);
                 postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
                 postState(muted ? JarvisLogoView.STATE_IDLE
                         : JarvisLogoView.STATE_LISTENING);
             }
+        }
+    }
+
+    private boolean isSuppressingAudio() {
+        return System.currentTimeMillis() < suppressAudioUntilMs;
+    }
+
+    /** True while queued/buffered Golu audio is (about to be) audible. */
+    private boolean isPlaybackActive() {
+        return System.currentTimeMillis() < playbackEndsAtMs;
+    }
+
+    /** Extends the audible-until estimate by one queued chunk. */
+    private void notePlaybackQueued(int pcmBytes) {
+        long now = System.currentTimeMillis();
+        long durationMs = pcmBytes * 1000L / (PLAY_RATE * 2L);
+        if (playbackEndsAtMs <= now) playbackStartedAtMs = now;
+        playbackEndsAtMs = Math.max(now, playbackEndsAtMs) + durationMs;
+    }
+
+    /**
+     * Local barge-in: user speech detected (mic VAD or server input
+     * transcription) while Golu is speaking. Stop playback NOW and
+     * discard the rest of this turn; the mic stream to the server
+     * is untouched, so the server interrupts its generation and
+     * answers the new question.
+     */
+    private void bargeInLocally() {
+        if (isSuppressingAudio()) return;
+        suppressAudioUntilMs = System.currentTimeMillis()
+                + BARGE_SUPPRESS_MAX_MS;
+        flushPlayback();
+        postMouth(0f);
+        postTranscript(false, "", true); // commit partial line
+        postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
+        postState(muted ? JarvisLogoView.STATE_IDLE
+                : JarvisLogoView.STATE_LISTENING);
+    }
+
+    /**
+     * Mic-energy VAD, run on the mic thread for every 100 ms chunk
+     * before it is sent. Only sustained loud speech while Golu is
+     * clearly audible counts, which - with the echo canceller -
+     * keeps Golu's own voice from triggering it. Never fires while
+     * muted (the server cannot hear the user then anyway).
+     */
+    private void checkBargeInVad(byte[] buf, int n) {
+        long now = System.currentTimeMillis();
+        if (muted || !setupDone || !isPlaybackActive()
+                || isSuppressingAudio()
+                || now - playbackStartedAtMs < BARGE_GRACE_MS
+                || playbackEndsAtMs - now < 200L) {
+            vadLoudChunks = 0;
+            return;
+        }
+        double rms = rmsValue(buf, n);
+        int peak = 0;
+        for (int i = 0; i + 1 < n; i += 2) {
+            int sample = Math.abs((buf[i] & 0xFF) | (buf[i + 1] << 8));
+            if (sample > peak) peak = sample;
+        }
+        if (rms >= BARGE_RMS_THRESHOLD && peak >= BARGE_PEAK_THRESHOLD) {
+            vadLoudChunks++;
+            if (vadLoudChunks >= BARGE_CHUNKS_NEEDED) {
+                vadLoudChunks = 0;
+                bargeInLocally();
+            }
+        } else {
+            vadLoudChunks = 0;
         }
     }
 
@@ -699,7 +935,7 @@ public final class GeminiLiveClient {
         if (m != null && m.contains("Live connection refused")) {
             return "Gemini Live refused the connection.\n\n" + m
                     + "\n\nCheck your API key in Settings and that the key "
-                    + "can use the Live model (" + LIVE_MODEL + ").";
+                    + "can use the Live model (" + model + ").";
         }
         return "Could not talk to Gemini Live.\n\n"
                 + (m == null ? e.toString() : m)
@@ -725,6 +961,10 @@ public final class GeminiLiveClient {
     }
 
     private void stopAudio() {
+        playbackEpoch++; // abort any in-flight write
+        playbackEndsAtMs = 0L;
+        suppressAudioUntilMs = 0L;
+        releaseAudioEffects();
         if (recorder != null) {
             try {
                 recorder.stop();
@@ -734,7 +974,7 @@ public final class GeminiLiveClient {
             recorder = null;
         }
         playQueue.clear();
-        playQueue.offer(new byte[0]); // wake the playback thread so it exits
+        playQueue.offer(new QueuedAudio(new byte[0], playbackEpoch)); // wake thread
         if (player != null) {
             try {
                 player.pause();
@@ -765,6 +1005,7 @@ public final class GeminiLiveClient {
                         MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT, Math.max(minBuf, 6400));
             }
+            enableAudioEffects(recorder.getAudioSessionId());
             recorder.startRecording();
         } catch (Exception e) {
             postError("Microphone could not start.\n\n" + e.getMessage());
@@ -784,6 +1025,10 @@ public final class GeminiLiveClient {
                         break;
                     }
                     if (n <= 0) continue;
+                    // Barge-in check first, but the chunk is always
+                    // sent below: the server must hear the user
+                    // interrupting so it stops generating too.
+                    checkBargeInVad(buf, n);
                     if (!setupDone || muted) continue;
                     try {
                         JSONObject audio = new JSONObject();
@@ -807,6 +1052,53 @@ public final class GeminiLiveClient {
             }
         }, "golu-live-mic");
         micThread.start();
+    }
+
+    /**
+     * Explicit echo cancellation + noise suppression on the mic
+     * session, when the phone offers them. This is what lets the
+     * user talk over the loudspeaker (barge-in) without Golu
+     * hearing itself; the VOICE_COMMUNICATION source alone does not
+     * guarantee it on every OEM build. Best-effort: any failure
+     * just leaves the source's built-in processing in charge.
+     */
+    private void enableAudioEffects(int audioSessionId) {
+        releaseAudioEffects();
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(audioSessionId);
+                if (echoCanceler != null) echoCanceler.setEnabled(true);
+            }
+        } catch (Exception ignored) {
+            echoCanceler = null;
+        }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(audioSessionId);
+                if (noiseSuppressor != null) noiseSuppressor.setEnabled(true);
+            }
+        } catch (Exception ignored) {
+            noiseSuppressor = null;
+        }
+    }
+
+    private void releaseAudioEffects() {
+        if (echoCanceler != null) {
+            try {
+                echoCanceler.setEnabled(false);
+                echoCanceler.release();
+            } catch (Exception ignored) {
+            }
+            echoCanceler = null;
+        }
+        if (noiseSuppressor != null) {
+            try {
+                noiseSuppressor.setEnabled(false);
+                noiseSuppressor.release();
+            } catch (Exception ignored) {
+            }
+            noiseSuppressor = null;
+        }
     }
 
     private void startPlayer() {
@@ -836,22 +1128,44 @@ public final class GeminiLiveClient {
             @Override
             public void run() {
                 while (running) {
-                    byte[] chunk;
+                    QueuedAudio queued;
                     try {
-                        chunk = playQueue.take();
+                        queued = playQueue.take();
                     } catch (InterruptedException e) {
                         break;
                     }
+                    byte[] chunk = queued.pcm;
                     if (chunk.length == 0) break; // stop() poison
+                    // Dequeued just before a barge-in flush: stale
+                    // epoch, drop it instead of writing it after.
+                    if (queued.epoch != playbackEpoch) continue;
                     AudioTrack track = player;
                     if (track == null) break;
+                    // Write in 20 ms slices, re-checking the epoch
+                    // each slice: a barge-in flush bumps the epoch,
+                    // so the rest of this chunk is abandoned at
+                    // once instead of being written into the track
+                    // after the flush (the old single blocking write
+                    // could re-fill the buffer and keep talking).
+                    int epoch = queued.epoch;
                     postMouth(rmsLevel(chunk));
-                    byte[] loud = applyGain(chunk);
+                    byte[] loud = applyGain(chunk,
+                            gainForVolumePercent(volumePercent));
+                    boolean aborted = false;
                     try {
-                        track.write(loud, 0, loud.length);
+                        int slice = PLAY_RATE * 2 / 50; // 20 ms PCM16
+                        for (int off = 0; off < loud.length; off += slice) {
+                            if (epoch != playbackEpoch || !running) {
+                                aborted = true;
+                                break;
+                            }
+                            int len = Math.min(slice, loud.length - off);
+                            track.write(loud, off, len);
+                        }
                     } catch (Exception e) {
                         break;
                     }
+                    if (aborted) continue;
                     if (playQueue.isEmpty()) {
                         postMouth(0f);
                         if (turnCompleteSeen && running) {
@@ -868,6 +1182,9 @@ public final class GeminiLiveClient {
     }
 
     private void flushPlayback() {
+        playbackEpoch++; // in-flight chunk writes abort (see play thread)
+        playbackEndsAtMs = 0L;
+        vadLoudChunks = 0;
         playQueue.clear();
         AudioTrack track = player;
         if (track != null) {
@@ -880,23 +1197,34 @@ public final class GeminiLiveClient {
         }
     }
 
+    /** Gained copy at the default volume; see the gain overload. */
+    static byte[] applyGain(byte[] pcm) {
+        return applyGain(pcm, gainForVolumePercent(DEFAULT_VOLUME_PERCENT));
+    }
+
     /**
-     * Returns a gained copy of a PCM16 little-endian chunk:
-     * PLAYBACK_GAIN up to a 0.75-full-scale knee, then a soft
-     * limiter compresses the rest 4:1 and hard-clamps at full
-     * scale, so loud peaks get louder without harsh clipping.
+     * Returns a gained copy of a PCM16 little-endian chunk.
+     * Linear gain up to a 0.70-full-scale knee, then an asymptotic
+     * soft limiter: output approaches but never reaches full
+     * scale, however large the gain, so loud peaks saturate
+     * smoothly instead of clipping harshly. Quiet speech gets the
+     * full gain, which is where the extra loudness comes from.
      * The input chunk is never modified (mouth level uses it raw).
      */
-    static byte[] applyGain(byte[] pcm) {
+    static byte[] applyGain(byte[] pcm, float gain) {
         if (pcm == null || pcm.length < 2) return pcm;
         byte[] out = new byte[pcm.length];
-        final float knee = 24576f; // 0.75 * 32768
+        if (gain <= 0f) return out; // volume 0: silence (odd byte too)
+        final float full = 32767f;
+        final float knee = 0.70f * full;
+        final float headroom = full - knee;
         for (int i = 0; i + 1 < pcm.length; i += 2) {
             int sample = (pcm[i] & 0xFF) | (pcm[i + 1] << 8);
-            float gained = sample * PLAYBACK_GAIN;
+            float gained = sample * gain;
             float abs = Math.abs(gained);
             if (abs > knee) {
-                abs = knee + (abs - knee) * 0.25f;
+                abs = knee + headroom
+                        * (1f - (float) Math.exp(-(abs - knee) / headroom));
                 gained = gained < 0 ? -abs : abs;
             }
             int v = Math.round(gained);
@@ -911,17 +1239,22 @@ public final class GeminiLiveClient {
         return out;
     }
 
-    /** RMS loudness of a PCM16 chunk, scaled to 0..1 for the mouth. */
-    private static float rmsLevel(byte[] pcm) {
-        if (pcm == null || pcm.length < 2) return 0f;
+    /** Raw RMS of the first n bytes of a PCM16 chunk. */
+    private static double rmsValue(byte[] pcm, int n) {
+        if (pcm == null || n < 2) return 0;
         long sum = 0;
-        int samples = pcm.length / 2;
-        for (int i = 0; i + 1 < pcm.length; i += 2) {
+        int samples = n / 2;
+        for (int i = 0; i + 1 < n; i += 2) {
             int s = (pcm[i] & 0xFF) | (pcm[i + 1] << 8);
             sum += (long) s * s;
         }
-        double rms = Math.sqrt((double) sum / samples);
-        float level = (float) (rms / 9000.0);
+        return Math.sqrt((double) sum / samples);
+    }
+
+    /** RMS loudness of a PCM16 chunk, scaled to 0..1 for the mouth. */
+    private static float rmsLevel(byte[] pcm) {
+        if (pcm == null || pcm.length < 2) return 0f;
+        float level = (float) (rmsValue(pcm, pcm.length) / 9000.0);
         return level > 1f ? 1f : level;
     }
 

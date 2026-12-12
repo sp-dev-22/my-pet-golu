@@ -4,14 +4,18 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -31,6 +35,14 @@ import org.json.JSONObject;
  *
  * The session stops when the screen pauses - no background mic, no
  * overlay over other apps (skipped for now, by request).
+ *
+ * v0.12.0: a volume button drops a volume slider down from the top
+ * of the screen (auto-hides after 3 seconds; the level persists as
+ * "live_volume" and drives GeminiLiveClient's soft-limited gain),
+ * and barge-in actually stops Golu mid-sentence (see
+ * GeminiLiveClient). Model + API key come from the per-task Live
+ * settings (Prefs.TASK_LIVE), defaulting to the Live model and the
+ * default key.
  */
 public class ConversationActivity extends Activity {
 
@@ -42,6 +54,18 @@ public class ConversationActivity extends Activity {
     private ScrollView transcriptScroll;
     private TextView startStopBtn;
     private TextView muteBtn;
+    private TextView volumeBtn;
+    private LinearLayout volumePanel;
+    private SeekBar volumeSlider;
+    private TextView volumeLabel;
+    private boolean volumePanelVisible = false;
+    private final Handler volumeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideVolumeRunnable = new Runnable() {
+        @Override
+        public void run() {
+            hideVolumePanel();
+        }
+    };
     private TextView nameView;
 
     private GeminiLiveClient live;
@@ -56,7 +80,7 @@ public class ConversationActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        Ui.applyTheme(this);
+        Ui.applyTheme(this, "live");
         super.onCreate(savedInstanceState);
         // keep the screen awake while talking (session stops on pause)
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -79,6 +103,8 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onPause() {
         AppState.clearForeground("talk");
+        volumeHandler.removeCallbacks(hideVolumeRunnable);
+        hideVolumePanelImmediately();
         stopLive();
         if (avatar != null) avatar.onPause();
         super.onPause();
@@ -87,6 +113,7 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        volumeHandler.removeCallbacks(hideVolumeRunnable);
         stopLive();
         super.onDestroy();
     }
@@ -121,6 +148,11 @@ public class ConversationActivity extends Activity {
                 JarvisLogoView.stripHeightPx(this)));
 
         root.addView(Ui.topBar(this, "Live"), Ui.matchWrap());
+        LinearLayout.LayoutParams panelLp = Ui.matchWrap();
+        panelLp.leftMargin = Ui.dp(this, 12);
+        panelLp.rightMargin = Ui.dp(this, 12);
+        panelLp.topMargin = Ui.dp(this, 6);
+        root.addView(buildVolumePanel(), panelLp);
 
         // name + status stage below the header
         LinearLayout stage = new LinearLayout(this);
@@ -191,6 +223,23 @@ public class ConversationActivity extends Activity {
         startLp.rightMargin = Ui.dp(this, 8);
         controls.addView(startStopBtn, startLp);
 
+        volumeBtn = Ui.button(this, "\uD83D\uDD0A", Ui.MUTED);
+        volumeBtn.setContentDescription("Live volume");
+        volumeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (volumePanelVisible) {
+                    volumeHandler.removeCallbacks(hideVolumeRunnable);
+                    hideVolumePanel();
+                } else {
+                    showVolumePanel();
+                }
+            }
+        });
+        LinearLayout.LayoutParams volLp = Ui.wrapWrap();
+        volLp.rightMargin = Ui.dp(this, 8);
+        controls.addView(volumeBtn, volLp);
+
         muteBtn = Ui.button(this, "Mic: ON", Ui.MUTED);
         muteBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -205,13 +254,144 @@ public class ConversationActivity extends Activity {
         });
         controls.addView(muteBtn, Ui.wrapWrap());
         root.addView(controls, Ui.matchWrap());
+        if (volumeSlider != null) {
+            refreshVolumeLabel(volumeSlider.getProgress());
+        }
 
         return root;
     }
 
+    /**
+     * Volume slider panel, hidden until the volume button is
+     * tapped; it drops down from the top (just under the header),
+     * and auto-hides 3 seconds after the last interaction.
+     */
+    private View buildVolumePanel() {
+        volumePanel = new LinearLayout(this);
+        volumePanel.setOrientation(LinearLayout.HORIZONTAL);
+        volumePanel.setGravity(Gravity.CENTER_VERTICAL);
+        volumePanel.setBackground(Ui.pill(this, Ui.CARD, Ui.LINE, 14));
+        volumePanel.setPadding(Ui.dp(this, 14), Ui.dp(this, 8),
+                Ui.dp(this, 14), Ui.dp(this, 8));
+        volumePanel.setVisibility(View.GONE);
+
+        TextView icon = new TextView(this);
+        icon.setText("\uD83D\uDD0A");
+        icon.setTextSize(18f);
+        volumePanel.addView(icon, Ui.wrapWrap());
+
+        volumeSlider = new SeekBar(this);
+        volumeSlider.setMax(100);
+        volumeSlider.setProgress(
+                GeminiLiveClient.loadSavedVolumePercent(this));
+        volumeSlider.setContentDescription("Live volume");
+        try {
+            ColorStateList tint = ColorStateList.valueOf(Ui.ACCENT);
+            volumeSlider.setProgressTintList(tint);
+            volumeSlider.setThumbTintList(tint);
+        } catch (Exception ignored) {
+        }
+        volumeSlider.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar seekBar,
+                                                  int progress,
+                                                  boolean fromUser) {
+                        refreshVolumeLabel(progress);
+                        if (!fromUser) return;
+                        if (live != null) {
+                            live.setVolumePercent(progress);
+                        } else {
+                            GeminiLiveClient.saveVolumePercent(
+                                    ConversationActivity.this, progress);
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar seekBar) {
+                        // Never auto-hide under the user's finger.
+                        volumeHandler.removeCallbacks(hideVolumeRunnable);
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar seekBar) {
+                        scheduleVolumeHide();
+                    }
+                });
+        LinearLayout.LayoutParams sliderLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sliderLp.leftMargin = Ui.dp(this, 10);
+        sliderLp.rightMargin = Ui.dp(this, 10);
+        volumePanel.addView(volumeSlider, sliderLp);
+
+        volumeLabel = new TextView(this);
+        volumeLabel.setTextSize(14f);
+        volumeLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        volumeLabel.setTextColor(Ui.INK);
+        volumePanel.addView(volumeLabel, Ui.wrapWrap());
+        refreshVolumeLabel(volumeSlider.getProgress());
+
+        return volumePanel;
+    }
+
+    private void refreshVolumeLabel(int percent) {
+        if (volumeLabel != null) volumeLabel.setText(percent + "%");
+        if (volumeBtn != null) {
+            volumeBtn.setText(percent == 0 ? "\uD83D\uDD07"
+                    : percent < 50 ? "\uD83D\uDD09" : "\uD83D\uDD0A");
+        }
+    }
+
+    private void showVolumePanel() {
+        if (volumePanel == null) return;
+        volumePanelVisible = true;
+        volumePanel.animate().cancel();
+        volumePanel.setVisibility(View.VISIBLE);
+        volumePanel.setAlpha(0f);
+        volumePanel.setTranslationY(-Ui.dp(this, 28));
+        volumePanel.animate().alpha(1f).translationY(0f)
+                .setDuration(180).start();
+        scheduleVolumeHide();
+    }
+
+    private void hideVolumePanel() {
+        if (volumePanel == null || !volumePanelVisible) return;
+        volumePanelVisible = false;
+        volumePanel.animate().cancel();
+        volumePanel.animate().alpha(0f)
+                .translationY(-Ui.dp(this, 16))
+                .setDuration(150)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!volumePanelVisible) {
+                            volumePanel.setVisibility(View.GONE);
+                            volumePanel.setAlpha(1f);
+                            volumePanel.setTranslationY(0f);
+                        }
+                    }
+                }).start();
+    }
+
+    /** No animation (onPause): panel must not linger on resume. */
+    private void hideVolumePanelImmediately() {
+        volumePanelVisible = false;
+        if (volumePanel == null) return;
+        volumePanel.animate().cancel();
+        volumePanel.setVisibility(View.GONE);
+        volumePanel.setAlpha(1f);
+        volumePanel.setTranslationY(0f);
+    }
+
+    private void scheduleVolumeHide() {
+        volumeHandler.removeCallbacks(hideVolumeRunnable);
+        volumeHandler.postDelayed(hideVolumeRunnable, 3000L);
+    }
+
     private void refreshIdleStatus() {
         if (statusView == null) return;
-        if (!Prefs.hasApiKey(this)) {
+        if ((Prefs.getTaskApiKey(this, Prefs.TASK_LIVE) == null
+                    || Prefs.getTaskApiKey(this, Prefs.TASK_LIVE).trim().isEmpty())) {
             statusView.setText("Add your Gemini API key in Settings, then tap Start.");
         } else if (!hasMicPermission()) {
             statusView.setText("Tap Start - Live needs the microphone.");
@@ -246,7 +426,8 @@ public class ConversationActivity extends Activity {
     }
 
     private void onStartTapped() {
-        if (!Prefs.hasApiKey(this)) {
+        if ((Prefs.getTaskApiKey(this, Prefs.TASK_LIVE) == null
+                    || Prefs.getTaskApiKey(this, Prefs.TASK_LIVE).trim().isEmpty())) {
             Ui.toast(this, "Add your Gemini API key in Settings");
             startActivity(new Intent(this, SettingsActivity.class));
             return;
@@ -267,9 +448,11 @@ public class ConversationActivity extends Activity {
         modelFragment.setLength(0);
         renderTranscript();
 
-        live = new GeminiLiveClient(this, Prefs.getApiKey(this),
+        live = new GeminiLiveClient(this,
+                Prefs.getTaskApiKey(this, Prefs.TASK_LIVE),
+                Prefs.getTaskModel(this, Prefs.TASK_LIVE),
                 systemInstruction(cfg), (cfg.liveVoice == null || cfg.liveVoice.isEmpty()) ? "Puck" : cfg.liveVoice,
-                BuddyActions.toolDeclarations(),
+                BuddyActions.toolDeclarations(this),
                 new GeminiLiveClient.ToolHandler() {
                     @Override
                     public JSONObject onToolCall(String name, JSONObject args) {
@@ -357,6 +540,9 @@ public class ConversationActivity extends Activity {
                         }
                     }
                 });
+        if (volumeSlider != null) {
+            live.setVolumePercent(volumeSlider.getProgress());
+        }
         live.start();
         refreshButtons();
     }
@@ -462,6 +648,13 @@ public class ConversationActivity extends Activity {
                 .append("Never claim something is done before the tool result "
                         + "comes back. If a tool fails, say so simply and offer "
                         + "another way.\n");
+        String scheduleInstructions =
+                ScheduleStore.effectiveScheduleInstructions(this);
+        if (scheduleInstructions != null
+                && !scheduleInstructions.trim().isEmpty()) {
+            b.append("\nScheduled-message composition rules:\n")
+                    .append(scheduleInstructions.trim()).append("\n");
+        }
         if (Prefs.isMemoryEnabled(this)) {
             AppDb db = new AppDb(this);
             String mem = db.memoryBlock();

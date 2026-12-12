@@ -205,7 +205,7 @@ public class ScheduleReceiver extends BroadcastReceiver {
             String prompt = "Reminder tha: "
                     + (reminderText == null ? "" : reminderText)
                     + "\nUser ka jawab: " + replyText;
-            GeminiClient.generateSimple(Prefs.getApiKey(c), Prefs.getAgentModel(c),
+            GeminiClient.generateSimple(Prefs.getTaskApiKey(c, Prefs.TASK_CHATS), Prefs.getTaskModel(c, Prefs.TASK_CHATS),
                     system, prompt, false, new GeminiClient.Callback() {
                         @Override
                         public void onOk(String text) {
@@ -288,7 +288,7 @@ public class ScheduleReceiver extends BroadcastReceiver {
                 chatId = chat.id;
             } else {
                 chatId = db.createChat(chatTitle, AppDb.CHAT_AGENT,
-                        Prefs.getAgentModel(c), 0);
+                        Prefs.getTaskModel(c, Prefs.TASK_CHATS), 0);
             }
             if (chatId > 0) db.addMessage(chatId, role, text, kind);
             return chatId;
