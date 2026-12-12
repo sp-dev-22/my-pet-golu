@@ -1007,8 +1007,13 @@ public class ChatActivity extends Activity {
                                         }
                                         Skills.ReminderParse remParsed =
                                                 Skills.extractReminders(avatarParsed.cleaned);
+                                        // [SCHEDULE:] markers: messages Golu
+                                        // composed for a set time (never the
+                                        // user's instruction echoed back).
+                                        Skills.ReminderParse schedParsed =
+                                                Skills.extractSchedules(remParsed.cleaned);
                                         Skills.MemoryParse parsed =
-                                                Skills.extractMemories(remParsed.cleaned);
+                                                Skills.extractMemories(schedParsed.cleaned);
                                         String clean = parsed.cleaned;
                                         long msgId = db.addMessage(chatId, AppDb.ROLE_AI, clean,
                                                 (replyAsVoice || voiceReplyOn)
@@ -1027,6 +1032,16 @@ public class ChatActivity extends Activity {
                                                 ChatActivity.this, db, parsed.facts);
                                         String reminderMsg = ReminderReceiver.scheduleCustomReminders(
                                                 ChatActivity.this, remParsed.reminders);
+                                        int scheduledCount = 0;
+                                        for (Skills.Reminder sched
+                                                : schedParsed.reminders) {
+                                            if (ScheduleStore.schedule(
+                                                    ChatActivity.this,
+                                                    sched.triggerMillis,
+                                                    sched.text) != null) {
+                                                scheduledCount++;
+                                            }
+                                        }
                                         clearAttachments();
                                         refreshMessages();
                                         scrollToBottom();
@@ -1051,6 +1066,13 @@ public class ChatActivity extends Activity {
                                         }
                                         if (reminderMsg != null) {
                                             Ui.toast(ChatActivity.this, reminderMsg);
+                                        }
+                                        if (scheduledCount > 0) {
+                                            Ui.toast(ChatActivity.this,
+                                                    scheduledCount == 1
+                                                            ? "Scheduled message set"
+                                                            : scheduledCount
+                                                                    + " scheduled messages set");
                                         }
                                     }
 
@@ -1385,13 +1407,30 @@ public class ChatActivity extends Activity {
                                                     ChatActivity.this, parsed.edit);
                                             if (!s.isEmpty()) onAvatarEdited(s);
                                         }
+                                        // Markers are never saved/spoken:
+                                        // [REMINDER:] and [SCHEDULE:] (the
+                                        // composed delivery message) are
+                                        // acted on here, like the text path.
+                                        Skills.ReminderParse remParsed =
+                                                Skills.extractReminders(parsed.cleaned);
+                                        Skills.ReminderParse schedParsed =
+                                                Skills.extractSchedules(remParsed.cleaned);
                                         Skills.MemoryParse mem =
-                                                Skills.extractMemories(parsed.cleaned);
+                                                Skills.extractMemories(schedParsed.cleaned);
                                         String clean = mem.cleaned;
                                         db.addMessage(chatId, AppDb.ROLE_AI, clean,
                                                 "voice_ai");
                                         Skills.saveMemories(ChatActivity.this, db,
                                                 mem.facts);
+                                        ReminderReceiver.scheduleCustomReminders(
+                                                ChatActivity.this, remParsed.reminders);
+                                        for (Skills.Reminder sched
+                                                : schedParsed.reminders) {
+                                            ScheduleStore.schedule(
+                                                    ChatActivity.this,
+                                                    sched.triggerMillis,
+                                                    sched.text);
+                                        }
                                         refreshMessages();
                                         scrollToBottom();
                                         setBusy(false);

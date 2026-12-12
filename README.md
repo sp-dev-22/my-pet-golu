@@ -25,9 +25,22 @@ guiding you to the Library. The old SRS/built-in default quiz is
 gone. **Settings:** the Reminder section and scheduled-message
 management are removed; **Schedules** is a separate Home button
 opening its own screen to list, view and cancel scheduled
-messages (creation via Chats/Talk/Live, notifications and Direct
-Notification Reply unchanged). Existing chats, library, files,
-skills, memory, API keys, schedules and backup format are kept.
+messages (notifications and Direct Notification Reply unchanged).
+**Manual schedules:** on the Schedules screen, **New scheduled
+message** lets you write one yourself - date picker, time picker
+and message text - and it is delivered exactly as typed, with no
+AI rewriting; tap any schedule (or its Edit button) to change its
+message/date/time in a prefilled form, or cancel it.
+**AI-scheduled messages** are now composed by Golu himself as the
+message to deliver at that time - "5 baje yaad dilana ki RRB form
+bharna hai" arrives as "Bhai! 5 baj gaye hain, RRB form bhar diya
+kya? Aapne isi samay yaad dilane ko bola tha.", never your raw
+instruction or meta text like 'Prompt for messages - "..."'
+(Chats, Talk and Live; a code-side guard also strips such meta
+prefixes if a model still sends one). Existing chats, library,
+files, skills, memory, API keys, schedules and backup format are
+kept (manual/AI source is one optional new field old backups
+simply do not have).
 
 New in 0.11.0: the **3D avatar is removed** and replaced by a
 **Jarvis-style animated logo** (rotating rings / glowing orb) sitting
@@ -96,10 +109,13 @@ learning web apps and games.
 - **Play** — choose a premade quiz from the Library, then answer by
   voice or tap, fully offline, with score at the end. No default
   quiz: with no Library quiz, Play guides you to the Library.
-- **Schedules** — every pending scheduled message: view it in full
-  or cancel it. New schedules are made by asking in Chats, Talk or
-  Live; at the set time the message lands in chat with a
-  notification you can reply to directly.
+- **Schedules** — every pending scheduled message. Write one
+  yourself with **New scheduled message** (date + time + message,
+  delivered exactly as typed), tap a schedule to edit it, or cancel
+  it. Schedules can also be made by asking in Chats, Talk or Live,
+  where Golu composes the delivery message himself instead of
+  echoing your instruction; at the set time the message lands in
+  chat with a notification you can reply to directly.
 - **Live** — one live voice conversation with the buddy over the
   Gemini Live API (`gemini-3.8-live`). Tap Start and talk naturally;
   you can interrupt him mid-sentence. The logo reacts to the real

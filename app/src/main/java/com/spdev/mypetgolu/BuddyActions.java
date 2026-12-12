@@ -105,14 +105,25 @@ public final class BuddyActions {
                 "When to send the scheduled message, Asia/Kolkata wall time, "
                         + "exactly YYYY-MM-DD HH:mm (24-hour)."));
         props.put("text", stringProp(
-                "The message/question to ask the student at that time, in "
-                        + "the student's language, e.g. a reminder question."));
+                "The finished message YOU will send the student at that "
+                        + "time, composed by you in the student's language, "
+                        + "exactly as it should arrive - e.g. for '5 baje "
+                        + "yaad dilana ki RRB form bharna hai' pass text like "
+                        + "'Bhai! 5 baj gaye hain, RRB form bhar diya kya? "
+                        + "Aapne isi samay yaad dilane ko bola tha.' NEVER "
+                        + "copy the student's instruction, and never pass "
+                        + "meta text like 'Prompt for messages - ...', a "
+                        + "label, or the message wrapped in quotes."));
         return decl("schedule_message",
                 "Schedule a message from you to the student at a date/time. "
                         + "It appears in chat then, with a notification the "
                         + "student can reply to directly. Use when they ask to "
                         + "be reminded/asked about something at a specific time "
-                        + "and a conversational follow-up makes sense.",
+                        + "and a conversational follow-up makes sense. Compose "
+                        + "the delivery message yourself in the text argument: "
+                        + "write what you will say to them when the time comes, "
+                        + "in their language - never echo their instruction "
+                        + "('yaad dilana ki...') or any prompt/meta wording.",
                 props, "datetime", "text");
     }
 
@@ -161,7 +172,10 @@ public final class BuddyActions {
                 "When to remind, Asia/Kolkata wall time, exactly YYYY-MM-DD HH:mm "
                         + "(24-hour). Resolve relative times like tomorrow / "
                         + "aaj shaam 6 baje against today's date in your instructions."));
-        props.put("text", stringProp("Short reminder text, in the student's language"));
+        props.put("text", stringProp(
+                "Short reminder text in the student's language, written as "
+                        + "the reminder itself (e.g. 'RRB form bharna hai') - "
+                        + "not the student's instruction copied back"));
         return decl("set_reminder",
                 "Set a one-off study reminder for the student when they ask "
                         + "to be reminded about something at a specific date/time.",
@@ -501,9 +515,22 @@ public final class BuddyActions {
         if (trigger <= System.currentTimeMillis()) {
             return result(false, "That time is in the past.");
         }
-        ScheduleStore.schedule(ctx, trigger, text);
+        // Guard: strip meta prefixes / quote wrappers and reframe an
+        // echoed instruction, so what is stored is a composed delivery
+        // message even if the model passed its prompt instead.
+        String composed = ScheduleStore.cleanAiMessage(text);
+        if (composed.isEmpty()) {
+            return result(false, "The text was only an instruction/prompt, "
+                    + "not a message. Call again with text set to the "
+                    + "finished message you will send the student then.");
+        }
+        ScheduleStore.Item item = ScheduleStore.schedule(ctx, trigger, composed);
+        if (item == null) {
+            return result(false, "Could not store the scheduled message.");
+        }
         return result(true, "Scheduled message set for " + when
-                + ". It will appear in chat with a notification then.");
+                + ". Message that will be delivered: \"" + item.text
+                + "\" It will appear in chat with a notification then.");
     }
 
     private BuddyActions() {

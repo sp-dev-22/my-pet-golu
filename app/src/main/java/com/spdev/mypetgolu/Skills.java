@@ -46,8 +46,39 @@ public final class Skills {
                 + "next Monday's date, \"in 2 hours\" means today at the current time "
                 + "plus 2 hours, and \"aaj shaam 6 baje\" means today at 18:00. Only "
                 + "add a reminder the student actually asked for - never invent one, "
-                + "and never use this marker when another skill asks for JSON-only output.";
+                + "and never use this marker when another skill asks for JSON-only output. "
+                + SCHEDULE_INSTRUCTIONS;
     }
+
+    /**
+     * The [SCHEDULE:] instruction (v0.11.1): a conversational message
+     * Golu sends at a set time, as opposed to a plain [REMINDER:]
+     * alarm. The marker text must be the finished delivery message
+     * composed by the model - never the student's instruction copied
+     * back and never meta text like 'Prompt for messages - "..."'.
+     * Appended by effectivePrompt() for stored prompts that predate
+     * it, and part of defaultPrompt() for fresh installs.
+     */
+    private static final String SCHEDULE_INSTRUCTIONS =
+            "If the student asks you to message them, ask them something, or "
+            + "remind them in chat at a specific date and time (a scheduled "
+            + "message that arrives in chat with a notification they can reply "
+            + "to), also write it on its own line as "
+            + "[SCHEDULE: YYYY-MM-DD HH:mm | your message], one line per "
+            + "scheduled message, in addition to your normal reply. The text "
+            + "after the | must be the finished message YOU will send them when "
+            + "the time comes, composed by you in the student's language - for "
+            + "example, if they say '5 baje yaad dilana ki RRB form bharna hai', "
+            + "the marker text is like 'Bhai! 5 baj gaye hain, RRB form bhar "
+            + "diya kya? Aapne isi samay yaad dilane ko bola tha.' NEVER copy "
+            + "the student's instruction into the marker, and never write meta "
+            + "text like 'Prompt for messages - ...' or wrap the message in "
+            + "quotes. Use the 24-hour clock and the Asia/Kolkata date and "
+            + "time, worked out from the \"Today is ...\" line in this prompt. "
+            + "For one request use either [SCHEDULE:] or [REMINDER:], never "
+            + "both. Only add a scheduled message the student actually asked "
+            + "for - never invent one, and never use this marker when another "
+            + "skill asks for JSON-only output.";
 
     /**
      * Quiz Maker: the model must return ONLY a JSON array of questions.
@@ -461,6 +492,46 @@ public final class Skills {
         return new ReminderParse(cleaned, out);
     }
 
+    /** One complete [SCHEDULE: YYYY-MM-DD HH:mm | message] marker. */
+    private static final java.util.regex.Pattern SCHEDULE_PATTERN =
+            java.util.regex.Pattern.compile("\\[SCHEDULE:[ \\t]*(\\d{4}-\\d{2}-\\d{2})[ \\t]+(\\d{2}:\\d{2})[ \\t]*\\|[ \\t]*([^\\]\\r\\n]*)\\]");
+
+    /**
+     * Pulls [SCHEDULE: ...] markers out of an AI reply (v0.11.1), same
+     * shape as {@link #extractReminders}: the returned list holds one
+     * Reminder per marker (trigger + message) for the caller to store
+     * via ScheduleStore, and the cleaned text has every marker removed
+     * so it is safe to display, save or speak. Each message passes
+     * through ScheduleStore.cleanAiMessage, so meta text or an echoed
+     * instruction can never become the delivered message. Markers with
+     * an empty message or a time in the past are skipped.
+     */
+    public static ReminderParse extractSchedules(String reply) {
+        java.util.List<Reminder> out = new java.util.ArrayList<>();
+        if (reply == null) return new ReminderParse("", out);
+        java.text.SimpleDateFormat df =
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US);
+        df.setLenient(false);
+        df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
+        java.util.regex.Matcher m = SCHEDULE_PATTERN.matcher(reply);
+        long now = System.currentTimeMillis();
+        while (m.find()) {
+            String text = ScheduleStore.cleanAiMessage(m.group(3));
+            if (text.isEmpty()) continue;
+            long trigger;
+            try {
+                trigger = df.parse(m.group(1) + " " + m.group(2)).getTime();
+            } catch (Exception ignored) {
+                continue; // not a real date/time (e.g. month 13)
+            }
+            if (trigger <= now) continue; // in the past: nothing to send
+            out.add(new Reminder(trigger, text));
+        }
+        String cleaned = SCHEDULE_PATTERN.matcher(reply).replaceAll("");
+        cleaned = cleaned.replaceAll("\n{3,}", "\n\n").trim();
+        return new ReminderParse(cleaned, out);
+    }
+
     /**
      * The [MEMORY:] / [REMINDER:] instructions, appended by effectivePrompt()
      * itself on every non-strict call. They also live inside defaultPrompt()
@@ -491,7 +562,8 @@ public final class Skills {
                     + "7:30\" means tomorrow's date at 07:30, \"next Monday\" means the "
                     + "next Monday's date, \"in 2 hours\" means today at the current time "
                     + "plus 2 hours, and \"aaj shaam 6 baje\" means today at 18:00. Only "
-                    + "add a reminder the student actually asked for - never invent one.";
+                    + "add a reminder the student actually asked for - never invent one. "
+                    + SCHEDULE_INSTRUCTIONS;
 
     /** The buddy's display name ("Golu" when unset, or when there is no Context). */
     private static String buddyName(Context c) {
@@ -613,6 +685,11 @@ public final class Skills {
         boolean strictOutput = needsJsonMode(skills) || libraryKindForSkills(skills) != null;
         if (!strictOutput && !base.contains("more than one reminder")) {
             base = base + "\n\n" + MARKER_INSTRUCTIONS;
+        } else if (!strictOutput && !base.contains("[SCHEDULE:")) {
+            // Stored prompt already has the memory/reminder wording but
+            // predates scheduled messages (v0.11.1): append only the
+            // [SCHEDULE:] instruction, not the whole block again.
+            base = base + "\n\n" + SCHEDULE_INSTRUCTIONS;
         }
         if (!strictOutput) {
             // Today's date, day and time, on EVERY non-strict call - never

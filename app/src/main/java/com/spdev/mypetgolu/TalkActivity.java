@@ -630,6 +630,28 @@ public class TalkActivity extends Activity {
                         thinking = false;
                         if (destroyed) return;
                         String clean = applyLogoMarker(reply);
+                        // [SCHEDULE:]/[REMINDER:] markers are acted on,
+                        // never spoken or saved as text. The scheduled
+                        // message is the one Golu composed in the marker,
+                        // not the student's instruction echoed back.
+                        Skills.ReminderParse schedParsed =
+                                Skills.extractSchedules(clean);
+                        Skills.ReminderParse remParsed =
+                                Skills.extractReminders(schedParsed.cleaned);
+                        clean = remParsed.cleaned;
+                        int scheduledCount = 0;
+                        for (Skills.Reminder sched : schedParsed.reminders) {
+                            if (ScheduleStore.schedule(TalkActivity.this,
+                                    sched.triggerMillis, sched.text) != null) {
+                                scheduledCount++;
+                            }
+                        }
+                        ReminderReceiver.scheduleCustomReminders(
+                                TalkActivity.this, remParsed.reminders);
+                        if (clean.isEmpty() && scheduledCount > 0) {
+                            clean = "Theek hai, schedule kar diya. Us samay "
+                                    + "main chat me message bhejunga.";
+                        }
                         if (clean.isEmpty()) clean = "Ho gaya!";
                         replyByVoice(clean);
                         refreshMicButton();
@@ -683,7 +705,26 @@ public class TalkActivity extends Activity {
                 .append("- Be warm and encouraging; ask a small follow-up ")
                 .append("question when it helps learning.\n")
                 .append("- If the student asks for a reminder, say you will ")
-                .append("remind them (the app schedules it).\n");
+                .append("remind them (the app schedules it).\n")
+                .append("- If the student asks you to message/remind them ")
+                .append("at a specific date and time that the app has not ")
+                .append("already scheduled, also write it on its own line ")
+                .append("as [SCHEDULE: YYYY-MM-DD HH:mm | your message] ")
+                .append("(24-hour, Asia/Kolkata, from the Today line ")
+                .append("below). The text after the | is the finished ")
+                .append("message YOU will send them then, composed by you ")
+                .append("in their language - e.g. for '5 baje yaad dilana ")
+                .append("ki RRB form bharna hai' write 'Bhai! 5 baj gaye ")
+                .append("hain, RRB form bhar diya kya? Aapne isi samay ")
+                .append("yaad dilane ko bola tha.' NEVER copy the ")
+                .append("student's instruction and never write meta text ")
+                .append("like 'Prompt for messages - ...'. The marker ")
+                .append("line itself is not spoken.\n");
+        java.text.SimpleDateFormat df = new java.text.SimpleDateFormat(
+                "EEEE, dd MMMM yyyy, HH:mm", java.util.Locale.US);
+        df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
+        b.append("Today is ").append(df.format(new java.util.Date()))
+                .append(" IST.\n");
         String memory = db == null ? "" : db.memoryBlock();
         if (memory != null && !memory.trim().isEmpty()) {
             b.append(memory);

@@ -450,7 +450,15 @@ public class ConversationActivity extends Activity {
                 .append("- schedule_message: when the student wants you to "
                         + "message/ask them something at a specific date/time "
                         + "(it arrives in chat with a notification they can "
-                        + "reply to directly).\n")
+                        + "reply to directly). Compose the text argument "
+                        + "yourself as the finished message you will send "
+                        + "them when the time comes, in their language - "
+                        + "e.g. for '5 baje yaad dilana ki RRB form bharna "
+                        + "hai', text is 'Bhai! 5 baj gaye hain, RRB form "
+                        + "bhar diya kya? Aapne isi samay yaad dilane ko "
+                        + "bola tha.' NEVER copy the student's instruction "
+                        + "into text, and never pass meta wording like "
+                        + "'Prompt for messages - ...'.\n")
                 .append("Never claim something is done before the tool result "
                         + "comes back. If a tool fails, say so simply and offer "
                         + "another way.\n");

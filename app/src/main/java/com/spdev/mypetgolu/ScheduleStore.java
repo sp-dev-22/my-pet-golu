@@ -21,10 +21,20 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Scheduled messages ("5 baje yaad dilana RRB form"): one-shot reminders
- * the user asks for in chat, persisted in the shared "golu_study"
+ * Scheduled messages ("5 baje yaad dilana RRB form"): one-shot messages
+ * the user asks for in Chats/Talk/Live, or creates manually on the
+ * Schedules screen, persisted in the shared "golu_study"
  * preferences under key {@code scheduled_messages} as a JSON array of
- * {id, triggerMillis, text, chatTitle, done}.
+ * {id, triggerMillis, text, chatTitle, done, source}. {@code source}
+ * ("manual" / "ai") was added in v0.11.1; older stored items and older
+ * backups simply have no source and read back as "" - the format is
+ * otherwise unchanged, so old backups still restore and new backups
+ * still load in older builds (unknown keys are ignored there).
+ *
+ * Manual entries deliver exactly what the user typed. AI entries must
+ * carry a message Golu composed for delivery time, never the user's
+ * raw instruction or meta text like 'Prompt for messages - "..."' -
+ * {@link #cleanAiMessage} guards that on every AI path.
  *
  * Each pending item arms its own AlarmManager alarm (exact when the
  * system allows exact alarms, inexact while-idle fallback otherwise,
@@ -51,14 +61,19 @@ public final class ScheduleStore {
         public String text = "";
         public String chatTitle = "";
         public boolean done;
+        /** "manual" (typed on the Schedules screen), "ai", or "" (old data). */
+        public String source = "";
     }
 
     // ------------------------------------------------------------- public API
 
     /**
-     * Stores a scheduled message for {@code triggerMillis} and arms its
-     * alarm. Returns the stored item, or null for blank text / a time
-     * that is not in the future.
+     * Stores an AI-scheduled message for {@code triggerMillis} and arms
+     * its alarm. The text passes through {@link #cleanAiMessage} first,
+     * so a model that hands over its prompt/instruction instead of a
+     * composed delivery message cannot leak that meta text to the user.
+     * Returns the stored item, or null for blank text / a time that is
+     * not in the future.
      */
     public static Item schedule(Context c, long triggerMillis, String text) {
         return schedule(c, triggerMillis, text, "");
@@ -67,6 +82,23 @@ public final class ScheduleStore {
     /** As {@link #schedule(Context, long, String)} with a target chat title. */
     public static Item schedule(Context c, long triggerMillis, String text,
                                 String chatTitle) {
+        return scheduleInternal(c, triggerMillis, cleanAiMessage(text),
+                chatTitle, "ai");
+    }
+
+    /**
+     * Stores a manually created scheduled message (Schedules screen).
+     * The text is delivered EXACTLY as typed - no cleaning, no AI
+     * rewriting; only surrounding whitespace is trimmed.
+     */
+    public static Item scheduleManual(Context c, long triggerMillis, String text) {
+        return scheduleInternal(c, triggerMillis,
+                text == null ? null : text.trim(), "", "manual");
+    }
+
+    private static Item scheduleInternal(Context c, long triggerMillis,
+                                         String text, String chatTitle,
+                                         String source) {
         if (c == null || text == null || text.trim().isEmpty()) return null;
         if (triggerMillis <= System.currentTimeMillis()) return null;
         Item item = new Item();
@@ -74,6 +106,7 @@ public final class ScheduleStore {
         item.text = text.trim();
         item.chatTitle = chatTitle == null ? "" : chatTitle.trim();
         item.done = false;
+        item.source = source == null ? "" : source;
         synchronized (LOCK) {
             List<Item> items = loadLocked(c);
             long id = System.currentTimeMillis();
@@ -86,6 +119,178 @@ public final class ScheduleStore {
         }
         armAlarm(c, item);
         return item;
+    }
+
+    /**
+     * Edits one pending item in place (same id, chat title kept): the
+     * old alarm is cancelled, the new text/time are stored exactly as
+     * given (an edit is the user's own wording, so no AI cleaning) and
+     * the alarm is re-armed. Returns the updated item, or null when the
+     * id is gone, the text is blank or the time is not in the future -
+     * nothing is changed then.
+     */
+    public static Item update(Context c, long id, long triggerMillis, String text) {
+        if (c == null || text == null || text.trim().isEmpty()) return null;
+        if (triggerMillis <= System.currentTimeMillis()) return null;
+        Item updated = null;
+        synchronized (LOCK) {
+            List<Item> items = loadLocked(c);
+            for (Item item : items) {
+                if (item.id == id && !item.done) {
+                    item.trigger = triggerMillis;
+                    item.text = text.trim();
+                    // The wording is now the user's own, whoever made it.
+                    item.source = "manual";
+                    updated = item;
+                    break;
+                }
+            }
+            if (updated != null) saveLocked(c, items);
+        }
+        if (updated == null) return null;
+        cancelAlarm(c, id);
+        armAlarm(c, updated);
+        return updated;
+    }
+
+    // ---------------------------------------------------- AI message wording
+
+    /**
+     * Meta prefixes a model sometimes puts in front of the real message
+     * ("Prompt for messages - ...", "Scheduled message: ..."). Only a
+     * label at the very start, followed by a separator, is stripped -
+     * the same words inside a genuine message are left alone.
+     */
+    private static final Pattern META_PREFIX = Pattern.compile(
+            "^\\s*(?:prompt for (?:the )?messages?|message prompt|"
+                    + "scheduled message(?: text)?|message to (?:send|deliver)|"
+                    + "reminder text|delivery message|prompt|reminder|text|message)"
+                    + "\\s*[-:\\u2013\\u2014]\\s*",
+            Pattern.CASE_INSENSITIVE);
+
+    /** Instruction openers: the model echoing the user's request back. */
+    private static final Pattern INSTRUCTION_PREFIX = Pattern.compile(
+            "^\\s*(?:please\\s+)?(?:"
+                    + "remind (?:me|the student|the user|him|her)(?:\\s+(?:that|to|about))?\\s+"
+                    + "|yaad (?:dila(?:na| do| dena)?|dilao|kara(?:na| dena)?)\\s+(?:ki\\s+)?"
+                    + "|\\u092f\\u093e\\u0926 (?:\\u0926\\u093f\\u0932\\u093e\\u0928\\u093e"
+                    + "|\\u0926\\u093f\\u0932\\u093e \\u0926\\u094b"
+                    + "|\\u0926\\u093f\\u0932\\u093e\\u0913)\\s+(?:\\u0915\\u093f\\s+)?"
+                    + "|schedule (?:a )?(?:message|reminder)(?:\\s+(?:to|that|saying))?\\s+"
+                    + ")",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Guard for AI-scheduled text: strips known meta prefixes and a
+     * whole-message quote wrapper, and reframes a bare echoed
+     * instruction ("Remind me to fill the RRB form", "yaad dilana ki
+     * RRB form bharna hai") into a composed delivery message. A message
+     * Golu actually composed passes through untouched. Returns "" for
+     * null/blank input.
+     */
+    public static String cleanAiMessage(String text) {
+        if (text == null) return "";
+        String t = text.trim();
+        // Meta label(s) first, then the quote wrapper they often carry:
+        //   Prompt for messages - "Bhai, form bhar diya?"
+        for (int i = 0; i < 3; i++) {
+            String stripped = META_PREFIX.matcher(t).replaceFirst("");
+            if (stripped.equals(t)) break;
+            t = stripped.trim();
+        }
+        t = unwrapQuotes(t);
+        // A label can also hide inside the quotes; one more pass.
+        String stripped = META_PREFIX.matcher(t).replaceFirst("");
+        if (!stripped.equals(t)) t = unwrapQuotes(stripped.trim());
+        if (t.isEmpty()) return "";
+        Matcher instruction = INSTRUCTION_PREFIX.matcher(t);
+        if (instruction.find()) {
+            String topic = unwrapQuotes(t.substring(instruction.end()).trim());
+            // "remind me at 5 to ..." leaves the time words in the topic;
+            // extractReminderText knows how to strip those.
+            topic = extractReminderText(topic);
+            if (!topic.isEmpty()) return composeDeliveryMessage(topic, 0L);
+            return "";
+        }
+        // Verbatim echo with the time first ("5 baje yaad dilana ki RRB
+        // form bharna hai"): the instruction phrase is not at the start,
+        // so strip the scheduling words off the whole text instead.
+        String lower = t.toLowerCase(Locale.US);
+        if (lower.contains("yaad dilana") || lower.contains("yaad dila do")
+                || lower.contains("remind me")
+                || t.contains("\u092f\u093e\u0926 \u0926\u093f\u0932\u093e\u0928\u093e")) {
+            String topic = extractReminderText(t);
+            if (!topic.isEmpty()) return composeDeliveryMessage(topic, 0L);
+            return "";
+        }
+        return t;
+    }
+
+    /** Removes one matching pair of quotes wrapping the WHOLE message. */
+    private static String unwrapQuotes(String t) {
+        if (t.length() >= 2) {
+            char first = t.charAt(0);
+            char last = t.charAt(t.length() - 1);
+            boolean pair = (first == '"' && last == '"')
+                    || (first == '\'' && last == '\'')
+                    || (first == '\u201c' && last == '\u201d')
+                    || (first == '\u2018' && last == '\u2019');
+            // Only when the opening quote really closes at the end, so a
+            // message that merely starts and ends with quoted fragments
+            // ('Form' bharna hai, 'kal' tak) is not mangled.
+            if (pair && t.indexOf(first, 1) == t.length() - 1) {
+                return t.substring(1, t.length() - 1).trim();
+            }
+        }
+        return t;
+    }
+
+    /**
+     * Composes the message Golu delivers at the set time out of what the
+     * user wants to be reminded about - in the topic's own language, as
+     * a message FROM Golu, never the user's instruction echoed back.
+     * Used by the local chat/Talk parser (no model call there) and by
+     * {@link #cleanAiMessage} when a model echoes the instruction.
+     */
+    static String composeDeliveryMessage(String topic, long triggerMillis) {
+        String clean = topic == null ? "" : topic.trim();
+        while (clean.endsWith(".") || clean.endsWith("\u0964")) {
+            clean = clean.substring(0, clean.length() - 1).trim();
+        }
+        if (clean.isEmpty()) clean = "jo kaam aapne bola tha";
+        if (containsDevanagari(clean)) {
+            return "\u092d\u093e\u0908! \u0938\u092e\u092f \u0939\u094b "
+                    + "\u0917\u092f\u093e \u0939\u0948 \u2014 " + clean
+                    + "\u0964 \u0906\u092a\u0928\u0947 \u0907\u0938\u0940 "
+                    + "\u0938\u092e\u092f \u092f\u093e\u0926 \u0926\u093f\u0932\u093e\u0928\u0947 "
+                    + "\u0915\u094b \u092c\u094b\u0932\u093e \u0925\u093e\u0964 "
+                    + "\u0915\u0930 \u0932\u093f\u092f\u093e \u0915\u094d\u092f\u093e?";
+        }
+        String lower = clean.toLowerCase(Locale.US);
+        boolean hinglish = lower.contains(" hai") || lower.endsWith("hai")
+                || lower.contains(" karna") || lower.contains(" bharna")
+                || lower.contains(" padhna") || lower.contains(" kar ")
+                || lower.contains(" nahi") || lower.contains(" kal ")
+                || lower.contains(" aaj") || lower.contains("bhai");
+        if (hinglish) {
+            String when = triggerMillis > 0
+                    ? new java.text.SimpleDateFormat("h:mm a", Locale.US)
+                            .format(new java.util.Date(triggerMillis)) + " ho gaya hai, "
+                    : "Samay ho gaya hai, ";
+            return "Bhai! " + when + clean
+                    + " \u2014 aapne isi samay yaad dilane ko bola tha. "
+                    + "Kar liya kya?";
+        }
+        return "Hey! It's time \u2014 " + clean
+                + ". You asked me to remind you now. Done?";
+    }
+
+    private static boolean containsDevanagari(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= '\u0900' && ch <= '\u097f') return true;
+        }
+        return false;
     }
 
     /** All stored items (pending and done), soonest first. */
@@ -148,6 +353,7 @@ public final class ScheduleStore {
                 soon.trigger = now + 5000L;
                 soon.text = item.text;
                 soon.chatTitle = item.chatTitle;
+                soon.source = item.source;
                 armAlarm(c, soon);
             } else {
                 armAlarm(c, item);
@@ -311,9 +517,14 @@ public final class ScheduleStore {
         if (trigger <= now + 5000L) return false;
         if (trigger > now + 366L * 24L * 3600000L) return false;
 
-        String text = extractReminderText(original);
-        if (text.isEmpty()) text = original;
-        if (text.length() > 300) text = text.substring(0, 300).trim();
+        // Deliver a message composed by Golu, never the user's raw
+        // instruction: strip the scheduling words to get the topic,
+        // then wrap it as Golu speaking at that time ("Bhai! 5:00 PM
+        // ho gaya hai, RRB form bharna hai - aapne isi samay yaad
+        // dilane ko bola tha. Kar liya kya?").
+        String topic = extractReminderText(original);
+        if (topic.length() > 240) topic = topic.substring(0, 240).trim();
+        String text = composeDeliveryMessage(topic, trigger);
         return schedule(c, trigger, text) != null;
     }
 
@@ -482,6 +693,8 @@ public final class ScheduleStore {
             item.text = o.optString("text", "");
             item.chatTitle = o.optString("chatTitle", "");
             item.done = o.optBoolean("done", false);
+            // Added in v0.11.1; absent in old data/backups -> "".
+            item.source = o.optString("source", "");
             if (item.id != 0 && item.trigger > 0 && !item.text.trim().isEmpty()) {
                 out.add(item);
             }
@@ -499,6 +712,9 @@ public final class ScheduleStore {
                 o.put("text", item.text);
                 o.put("chatTitle", item.chatTitle);
                 o.put("done", item.done);
+                if (item.source != null && !item.source.isEmpty()) {
+                    o.put("source", item.source);
+                }
                 arr.put(o);
             }
             prefs(c).edit().putString(KEY, arr.toString()).apply();
