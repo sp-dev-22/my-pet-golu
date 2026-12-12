@@ -544,9 +544,7 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.12.0 - your study buddy.
-
-"
+        body.addView(note("Golu Study Buddy 0.12.0 - your study buddy.\n\n"
                 + "What's new: Themes screen (Home > Themes) with mini "
                 + "live previews replaces the accent picker; preset "
                 + "colour wallpapers per chat (palette button in the "
@@ -559,9 +557,7 @@ public class SettingsActivity extends Activity {
                 + "Schedule system instructions are shown here and can "
                 + "be edited or reset. Live is louder with a volume "
                 + "slider and barge-in; Play mic is tap-to-speak with a "
-                + "listen on/off toggle.
-
-"
+                + "listen on/off toggle.\n\n"
                 + "Chats, library, files and memory stay on your device; only "
                 + "your messages, attached files and live voice go to Gemini."));
     }
