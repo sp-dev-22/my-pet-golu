@@ -36,7 +36,7 @@ public class ConversationActivity extends Activity {
 
     private static final int REQ_MIC = 4101;
 
-    private Avatar3DView avatar;
+    private JarvisLogoView avatar;
     private TextView statusView;
     private TextView transcriptView;
     private ScrollView transcriptScroll;
@@ -67,6 +67,7 @@ public class ConversationActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        AppState.setForeground("talk");
         if (avatar != null) {
             avatar.onResume();
             avatar.refreshFromPrefs();
@@ -77,6 +78,7 @@ public class ConversationActivity extends Activity {
 
     @Override
     protected void onPause() {
+        AppState.clearForeground("talk");
         stopLive();
         if (avatar != null) avatar.onPause();
         super.onPause();
@@ -98,7 +100,7 @@ public class ConversationActivity extends Activity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startLive();
         } else {
-            statusView.setText("Microphone permission is needed for Talk Live. "
+            statusView.setText("Microphone permission is needed for Live. "
                     + "Tap Start and allow it, or enable it in phone Settings > Apps.");
             Ui.toast(this, "Mic permission denied");
         }
@@ -108,7 +110,7 @@ public class ConversationActivity extends Activity {
 
     private View buildUi() {
         LinearLayout root = Ui.column(this);
-        root.addView(Ui.topBar(this, "Talk Live"), Ui.matchWrap());
+        root.addView(Ui.topBar(this, "Live"), Ui.matchWrap());
 
         // avatar stage: name + big 3D avatar + status
         LinearLayout stage = new LinearLayout(this);
@@ -124,9 +126,10 @@ public class ConversationActivity extends Activity {
         nameView.setGravity(Gravity.CENTER);
         stage.addView(nameView, Ui.matchWrap());
 
-        avatar = new Avatar3DView(this);
+        avatar = new JarvisLogoView(this);
         LinearLayout.LayoutParams avatarLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 300));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this));
         stage.addView(avatar, avatarLp);
 
         statusView = new TextView(this);
@@ -205,7 +208,7 @@ public class ConversationActivity extends Activity {
         if (!Prefs.hasApiKey(this)) {
             statusView.setText("Add your Gemini API key in Settings, then tap Start.");
         } else if (!hasMicPermission()) {
-            statusView.setText("Tap Start - Talk Live needs the microphone.");
+            statusView.setText("Tap Start - Live needs the microphone.");
         } else {
             statusView.setText("Tap Start and just talk to "
                     + Prefs.getBuddyName(this) + " - live, no buttons per turn.");
@@ -251,15 +254,15 @@ public class ConversationActivity extends Activity {
 
     private void startLive() {
         if (live != null && live.isRunning()) return;
-        AvatarConfig cfg = AvatarConfig.load(this);
-        avatar.setConfig(cfg);
+        LogoConfig cfg = LogoConfig.load(this);
+        avatar.refreshFromPrefs();
         committed.setLength(0);
         userFragment.setLength(0);
         modelFragment.setLength(0);
         renderTranscript();
 
         live = new GeminiLiveClient(this, Prefs.getApiKey(this),
-                systemInstruction(cfg), cfg.effectiveLiveVoice(),
+                systemInstruction(cfg), (cfg.liveVoice == null || cfg.liveVoice.isEmpty()) ? "Puck" : cfg.liveVoice,
                 BuddyActions.toolDeclarations(),
                 new GeminiLiveClient.ToolHandler() {
                     @Override
@@ -274,7 +277,7 @@ public class ConversationActivity extends Activity {
                                             public void run() {
                                                 if (destroyed) return;
                                                 avatar.refreshFromPrefs();
-                                                avatar.celebrate();
+                                                avatar.setState(JarvisLogoView.STATE_SPEAKING);
                                                 nameView.setText(Prefs.getBuddyName(
                                                         ConversationActivity.this));
                                             }
@@ -315,24 +318,24 @@ public class ConversationActivity extends Activity {
 
                     @Override
                     public void onMouthLevel(float level) {
-                        if (!destroyed) avatar.setMouthLevel(level);
+                        if (!destroyed) avatar.setLevel(level);
                     }
 
                     @Override
                     public void onError(String message) {
                         if (destroyed) return;
-                        avatar.setState(Avatar3DView.STATE_IDLE);
-                        avatar.setMouthLevel(0f);
+                        avatar.setState(JarvisLogoView.STATE_IDLE);
+                        avatar.setLevel(0f);
                         refreshButtons();
                         Ui.showErrorDialog(ConversationActivity.this,
-                                "Talk Live", message);
+                                "Live", message);
                     }
 
                     @Override
                     public void onClosed() {
                         if (destroyed) return;
-                        avatar.setState(Avatar3DView.STATE_IDLE);
-                        avatar.setMouthLevel(0f);
+                        avatar.setState(JarvisLogoView.STATE_IDLE);
+                        avatar.setLevel(0f);
                         refreshButtons();
                         if (live == null || !live.isRunning()) {
                             // keep an error status if one was just shown;
@@ -358,8 +361,8 @@ public class ConversationActivity extends Activity {
             live = null;
         }
         if (avatar != null) {
-            avatar.setState(Avatar3DView.STATE_IDLE);
-            avatar.setMouthLevel(0f);
+            avatar.setState(JarvisLogoView.STATE_IDLE);
+            avatar.setLevel(0f);
         }
         if (startStopBtn != null) refreshButtons();
     }
@@ -400,22 +403,18 @@ public class ConversationActivity extends Activity {
 
     // -------------------------------------------------------- system prompt
 
-    private String systemInstruction(AvatarConfig cfg) {
+    private String systemInstruction(LogoConfig cfg) {
         String name = cfg.name;
         StringBuilder b = new StringBuilder();
         b.append("You are ").append(name)
                 .append(", a friendly study buddy talking LIVE by voice with a student. ")
-                .append("The student sees your animated 3D avatar while you talk. ");
-        if (cfg.isGirl()) {
-            b.append("You are a girl; in Hindi/Hinglish use feminine forms "
-                    + "(main karti hoon, main gayi thi). ");
-        }
+                .append("The student sees your Jarvis-style animated logo while you talk. ");
         b.append("Reply in the student's language - Hindi, Hinglish or English, "
                 + "matching what they use. Keep spoken replies short and natural: "
                 + "usually 1-3 sentences, no lists read aloud, no markdown. "
                 + "Explain study topics simply with a small example. "
                 + "Never make up facts; if unsure, say so.\n\n");
-        b.append("Current avatar: ").append(cfg.describe()).append(".\n");
+        b.append("Current logo: ").append(cfg.describe()).append(".\n");
         b.append("Current app settings: accent ")
                 .append(Prefs.ACCENT_NAMES[Prefs.getAccentIndex(this)])
                 .append(", night mode ")
@@ -427,9 +426,9 @@ public class ConversationActivity extends Activity {
                 .append(Prefs.isReminderOn(this) ? "on" : "off")
                 .append(".\n\n");
         b.append("TOOLS - use them, do not just talk about them:\n")
-                .append("- edit_avatar: whenever the student asks to change how you "
-                        + "look, your name, or your voice. Apply it, then confirm "
-                        + "happily in one short line.\n")
+                .append("- edit_logo: whenever the student asks to change your "
+                        + "logo colour/style/animation, your name, or your voice. "
+                        + "Apply it, then confirm happily in one short line.\n")
                 .append("- change_app_setting: when the student asks to change a "
                         + "Golu app setting (accent/theme colour, night/dark mode, "
                         + "memory, web-app sharing, models, daily reminder, your "
@@ -442,6 +441,10 @@ public class ConversationActivity extends Activity {
                         + "For normal questions and chat, answer yourself directly.\n")
                 .append("- set_reminder: when the student asks to be reminded "
                         + "about something at a specific date/time.\n")
+                .append("- schedule_message: when the student wants you to "
+                        + "message/ask them something at a specific date/time "
+                        + "(it arrives in chat with a notification they can "
+                        + "reply to directly).\n")
                 .append("Never claim something is done before the tool result "
                         + "comes back. If a tool fails, say so simply and offer "
                         + "another way.\n");

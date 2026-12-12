@@ -34,7 +34,7 @@ public class ChatListActivity extends Activity {
     private ListView listView;
     private ChatAdapter adapter;
     private EditText searchBox;
-    private Avatar3DView avatar;
+    private JarvisLogoView avatar;
     private TextView greetingView;
     private boolean destroyed = false;
 
@@ -93,9 +93,9 @@ public class ChatListActivity extends Activity {
         avatarStrip.setGravity(android.view.Gravity.CENTER_VERTICAL);
         avatarStrip.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
                 Ui.dp(this, 10), Ui.dp(this, 2));
-        avatar = new Avatar3DView(this);
+        avatar = new JarvisLogoView(this);
         avatarStrip.addView(avatar, new LinearLayout.LayoutParams(
-                Ui.dp(this, 88), Ui.dp(this, 88)));
+                0, JarvisLogoView.stripHeightPx(this), 1f));
         greetingView = new TextView(this);
         greetingView.setTextSize(15f);
         greetingView.setTypeface(Typeface.DEFAULT_BOLD);

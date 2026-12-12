@@ -1,25 +1,41 @@
 # Golu Study Buddy
 
-**Version 0.10.0** — your study buddy, now with a real 3D avatar and
-live voice talk.
+**Version 0.11.0** — Jarvis logo, Talk / Live / Play, voice notes,
+scheduled messages with notification reply, auto backup and system
+alerts.
 
-New in 0.10.0: **3D avatar** (a procedural OpenGL character — no model
-files, no libraries — shown on Home, in Chats and in Talk; it blinks,
-listens, thinks and lip-syncs while speaking), **Talk is live voice
-only** (Gemini Live API: just talk, interrupt any time, live transcript
-on screen; the old turn-based Talk with its Normal/Quiz/Q&A types is
-removed), **edit the avatar by asking** (no buddy-settings screen —
-say or type "baal neele kar do", "topi pehna do", "tumhara naam Chintu
-kar do" in Chats or Talk and the avatar changes at once; name, hair
-style/colour, body colour, clothes style/colour, hat, glasses,
-accessory, background and live voice preset are all editable),
-**voice actions** (in Talk the buddy can change safe app settings by
-voice — accent, night mode, memory, models, daily reminder — set
-reminders, and delegate bigger study tasks like quizzes and notes to
-another model, then explain the result aloud). Removed: Pomodoro
-timer, home banner, old buddy look panel and old Talk system. Your
-existing chats, library, files, skills, memory and API keys are kept;
-your old buddy look is migrated to the 3D avatar once.
+New in 0.11.0: the **3D avatar is removed** and replaced by a
+**Jarvis-style animated logo** (rotating rings / glowing orb) sitting
+at the very top of the screen, centered in the top 10% strip, waves
+using the full width. It breathes when idle, reacts to your voice
+while listening, spins fast while thinking and pulses while speaking.
+Controls in Settings > Jarvis Logo (logo on/off, animation on/off,
+5 styles — Arc Reactor, Orbit Rings, Waveform Orb, Particle Sphere,
+Minimal Dot — colour presets + custom #RRGGBB, day/night auto/day/
+night) and by asking in Chats/Talk/Live ("logo ka colour neela kar
+do", "animation band karo"). **Three modes:** **Talk** — voice-to-
+voice only (normal Gemini API + speech recognition/TTS), shown as
+voice-note widgets, text hidden until long-press; **Live** — Gemini
+Live realtime conversation with auto task triggers (delegate tasks,
+safe settings changes, reminders, scheduled messages); **Play** —
+offline voice quiz from your SRS review cards plus a built-in
+question bank, tap-options fallback, score at the end. A strict mic
+state machine (Idle → Listening → Processing → Speaking, mic fully
+off while Golu speaks) fixes the old mic on/off-by-itself problem —
+phone test pending. **Voice notes in Chats:** record and send, the
+audio goes to Gemini; Golu's replies can be voice-note widgets too
+(no audio file — play reads the hidden text via TTS, long-press
+reveals/copies it). **Scheduled messages:** "5 baje yaad dilana RRB
+form" — at that time the message lands in chat with a notification
+you can **reply to directly**; Golu saves your answer to memory and
+acknowledges by follow-up notification (experimental). Notifications
+are suppressed while you are already on the Chats/Talk screen.
+**Auto Backup:** daily backup to a folder you pick, with a clear
+warning notification if the folder goes missing. **System Alerts:**
+daily GitHub update check, one notification per new build, silent
+offline, manual check in Settings. Backup now also includes SRS
+review cards / doubts and all new settings. Existing chats, library,
+files, skills, memory and API keys are kept.
 
 Earlier: **Multiple APIs** (several Gemini keys in Settings > API Keys,
 one pickable per chat; Talk Live and helpers use the default key),
@@ -37,22 +53,26 @@ learning web apps and games.
 
 ## What is inside
 
-- **Home** — the 3D buddy above the navigation buttons. Tap him and he
-  jumps happily. His look is changed by asking in Chats or Talk, never
-  from a panel here.
-- **Chats (AI agent)** — multiple chats with Gemini, the 3D avatar
-  above the messages. Each chat has its own model, API key and one or
+- **Home** — the Jarvis logo at the very top, navigation below
+  (Chats, Talk, Live, Play, Library, Files, Skills, Memory, Review,
+  Reminders, Settings).
+- **Chats (AI agent)** — multiple chats with Gemini, the Jarvis logo
+  at the very top. Each chat has its own model, API key and one or
   more skills (system prompts, combined when calling Gemini). Attach up
-  to 10 files at once from your folders and the Library. Ask for an
-  avatar change right in the chat ("kapde laal kar do", "chashma pehna
-  do", "ladki ban jao") and it applies immediately. AI voice is always
-  off here. Long-press a message to copy, edit, regenerate, save to the
+  to 10 files at once from your folders and the Library. Ask for a
+  logo change right in the chat ("logo neela kar do", "orbit style
+  lagao") and it applies immediately. Record voice notes with the mic
+  button; turn "Voice reply" on and answers arrive as voice notes. Long-press a message to copy, edit, regenerate, save to the
   Library, delete, or select several pairs to delete at once.
-- **Talk (Live)** — one live voice conversation with the buddy over the
+- **Talk** — voice-to-voice only: tap the mic, speak, Golu answers
+  aloud; the conversation shows as voice-note widgets (long-press to
+  see/copy the text).
+- **Live** — one live voice conversation with the buddy over the
   Gemini Live API (`gemini-3.8-live`). Tap Start and talk naturally;
-  you can interrupt him mid-sentence. The avatar lip-syncs from the
-  real audio and a live transcript runs below. By voice you can edit
-  the avatar, change safe app settings, set reminders, and ask for
+  you can interrupt him mid-sentence. The logo reacts to the real
+  audio and a live transcript runs below. By voice you can edit
+  the logo, change safe app settings, set reminders/scheduled
+  messages, and ask for
   bigger study work (a quiz, notes, a long answer) which is delegated
   to the delegate model from Settings and explained back aloud. The
   session stops when you leave the screen — no background microphone,

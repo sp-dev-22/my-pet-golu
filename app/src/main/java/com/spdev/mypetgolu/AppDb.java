@@ -879,6 +879,37 @@ public class AppDb extends SQLiteOpenHelper {
         return getWritableDatabase().insert("messages", null, v);
     }
 
+    /** All review items (SRS + doubts) for backup. */
+    public List<ReviewItem> listAllReviewItems() {
+        List<ReviewItem> out = new ArrayList<>();
+        Cursor c = getReadableDatabase().query("review_items", null, null, null,
+                null, null, "created ASC");
+        try {
+            while (c.moveToNext()) out.add(reviewItemFromCursor(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** Re-inserts a review item with original timestamps (backup restore). */
+    public long restoreReviewItem(String kind, String topic, String question,
+                                  String answer, String userAnswer, String explanation,
+                                  String options, long due, int streak, long created) {
+        ContentValues v = new ContentValues();
+        v.put("kind", kind == null ? REVIEW_SRS : kind);
+        v.put("topic", topic == null ? "" : topic);
+        v.put("question", question == null ? "" : question);
+        v.put("answer", answer == null ? "" : answer);
+        v.put("user_answer", userAnswer == null ? "" : userAnswer);
+        v.put("explanation", explanation == null ? "" : explanation);
+        v.put("options", options == null ? "" : options);
+        v.put("due", due);
+        v.put("streak", streak);
+        v.put("created", created);
+        return getWritableDatabase().insert("review_items", null, v);
+    }
+
     /** Re-inserts a memory fact with its original timestamp (backup restore). */
     public long restoreMemory(String fact, long created) {
         ContentValues v = new ContentValues();

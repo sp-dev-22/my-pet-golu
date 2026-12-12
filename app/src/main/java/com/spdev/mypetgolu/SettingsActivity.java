@@ -26,14 +26,14 @@ import java.util.Locale;
  * reminders (opens the Reminders screen), backup & restore and data
  * wipe. All rows rebuild on resume.
  *
- * There is deliberately NO buddy/avatar section here (v0.10.0): the
- * avatar's look, name and live voice are edited by asking in Chats or
- * Talk Live, like Muse.
+ * v0.11.0: Jarvis logo controls, auto backup and system alerts live
+ * here; the logo can ALSO be edited by asking in Chats/Talk/Live.
  */
 public class SettingsActivity extends Activity {
 
     private static final int REQ_BACKUP = 3001;
     private static final int REQ_RESTORE = 3002;
+    private static final int REQ_AUTOBACKUP_FOLDER = 3003;
 
     private LinearLayout body;
     private boolean destroyed = false;
@@ -76,7 +76,13 @@ public class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
-        if (requestCode == REQ_BACKUP) {
+        if (requestCode == REQ_AUTOBACKUP_FOLDER) {
+            AutoBackup.setFolderUri(this, uri);
+            AutoBackup.setOn(this, true);
+            AutoBackup.schedule(this);
+            Ui.toast(this, "Auto backup folder set - daily backup ON");
+            refresh();
+        } else if (requestCode == REQ_BACKUP) {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -305,6 +311,48 @@ public class SettingsActivity extends Activity {
                 + "the next time you open them. The accent colour tints buttons "
                 + "and chips in both light and dark mode."));
 
+
+        // --------------------------------------------------------- jarvis logo
+        body.addView(Ui.section(this, "Jarvis Logo"));
+        final LogoConfig logoCfg = LogoConfig.load(this);
+        JarvisLogoView logoPreview = new JarvisLogoView(this);
+        body.addView(logoPreview, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
+        body.addView(row("Logo", logoCfg.logoOn ? "ON" : "OFF",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        LogoConfig c = LogoConfig.load(SettingsActivity.this);
+                        c.logoOn = !c.logoOn;
+                        c.save(SettingsActivity.this);
+                        refresh();
+                    }
+                }));
+        body.addView(row("Animation", logoCfg.animationOn ? "ON" : "OFF",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        LogoConfig c = LogoConfig.load(SettingsActivity.this);
+                        c.animationOn = !c.animationOn;
+                        c.save(SettingsActivity.this);
+                        refresh();
+                    }
+                }));
+        body.addView(row("Logo style", logoStyleLabel(logoCfg.style),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickLogoStyle(); }
+                }));
+        body.addView(row("Logo colour", LogoConfig.hex(logoCfg.color),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickLogoColour(); }
+                }));
+        body.addView(row("Day / Night", logoThemeLabel(logoCfg.theme),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickLogoTheme(); }
+                }));
+        body.addView(note("The logo sits at the very top of Chats, Talk, Live "
+                + "and Play. You can also just ask: \"logo ka colour neela kar "
+                + "do\", \"animation band karo\", \"orbit style lagao\"."));
+
         // -------------------------------------------------------------- web apps
         body.addView(Ui.section(this, "Web apps"));
         body.addView(row("Share results with " + Prefs.getBuddyName(this),
@@ -366,6 +414,107 @@ public class SettingsActivity extends Activity {
                 + "included in the backup now, so a restore brings it back and "
                 + "chats work without re-entering it. Keep the backup file private."));
 
+
+        // ------------------------------------------------------------ auto backup
+        body.addView(Ui.section(this, "Auto Backup"));
+        body.addView(row("Daily auto backup", AutoBackup.isOn(this) ? "ON" : "OFF",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        boolean on = !AutoBackup.isOn(SettingsActivity.this);
+                        AutoBackup.setOn(SettingsActivity.this, on);
+                        if (on) AutoBackup.schedule(SettingsActivity.this);
+                        refresh();
+                    }
+                }));
+        body.addView(row("Backup folder", "Pick folder",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        try {
+                            startActivityForResult(i, REQ_AUTOBACKUP_FOLDER);
+                        } catch (Exception e) {
+                            Ui.toast(SettingsActivity.this,
+                                    "Folder picker khul nahi paya");
+                        }
+                    }
+                }));
+        TextView autoNowBtn = Ui.button(this, "Back up now (auto folder)", Ui.BLUE);
+        autoNowBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ui.toast(SettingsActivity.this, "Auto backup chal raha hai...");
+                AutoBackup.runNow(SettingsActivity.this,
+                        new AutoBackup.Callback() {
+                            @Override public void onDone(boolean ok, String msg) {
+                                Ui.toast(SettingsActivity.this, msg);
+                                refresh();
+                            }
+                        });
+            }
+        });
+        body.addView(withBottomMargin(autoNowBtn));
+        body.addView(note(AutoBackup.statusText(this)));
+
+        // ---------------------------------------------------------- system alerts
+        body.addView(Ui.section(this, "System Alerts"));
+        body.addView(row("Update check (daily)", SystemAlerts.isOn(this) ? "ON" : "OFF",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        boolean on = !SystemAlerts.isOn(SettingsActivity.this);
+                        SystemAlerts.setOn(SettingsActivity.this, on);
+                        if (on) SystemAlerts.schedule(SettingsActivity.this);
+                        refresh();
+                    }
+                }));
+        TextView checkBtn = Ui.button(this, "Check for update now", Ui.ACCENT);
+        checkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ui.toast(SettingsActivity.this, "Update check ho raha hai...");
+                SystemAlerts.checkNow(SettingsActivity.this,
+                        new SystemAlerts.Callback() {
+                            @Override public void onResult(String msg) {
+                                Ui.toast(SettingsActivity.this, msg);
+                                refresh();
+                            }
+                        });
+            }
+        });
+        body.addView(withBottomMargin(checkBtn));
+        body.addView(note("Checks GitHub once a day for a new Golu build and "
+                + "notifies once per version. Offline = silent, no error. "
+                + "Installed version: " + SystemAlerts.currentVersion(this)));
+
+        // ------------------------------------------------------ scheduled messages
+        body.addView(Ui.section(this, "Scheduled Messages"));
+        java.util.List<ScheduleStore.Item> scheduled = ScheduleStore.list(this);
+        if (scheduled.isEmpty()) {
+            body.addView(note("None scheduled. Chat me bolo: \"5 baje yaad "
+                    + "dilana RRB form bharna hai\" - us samay message chat me "
+                    + "aayega aur notification se seedha reply bhi de sakte ho."));
+        } else {
+            for (final ScheduleStore.Item item : scheduled) {
+                String when = new SimpleDateFormat("dd MMM, HH:mm", Locale.US)
+                        .format(new Date(item.trigger));
+                body.addView(row(item.text, when + "  (tap: cancel)",
+                        new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                Ui.confirm(SettingsActivity.this,
+                                        "Cancel scheduled message?",
+                                        item.text,
+                                        new Ui.ConfirmCallback() {
+                                            @Override public void onYes() {
+                                                ScheduleStore.cancel(
+                                                        SettingsActivity.this, item.id);
+                                                refresh();
+                                            }
+                                        });
+                            }
+                        }));
+            }
+        }
+
         // ------------------------------------------------------------------ data
         body.addView(Ui.section(this, "Data"));
         TextView clearBtn = Ui.button(this, "Clear all data", Ui.RED);
@@ -378,6 +527,12 @@ public class SettingsActivity extends Activity {
                             @Override
                             public void onYes() {
                                 ReminderReceiver.cancelAll(SettingsActivity.this);
+                                try {
+                                    for (ScheduleStore.Item it
+                                            : ScheduleStore.list(SettingsActivity.this)) {
+                                        ScheduleStore.cancel(SettingsActivity.this, it.id);
+                                    }
+                                } catch (Exception ignored) { }
                                 deleteDatabase("golu_user.db");
                                 deleteDatabase("golu_ai.db");
                                 deleteDatabase("golu_app.db");
@@ -393,13 +548,15 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.10.0 - your study buddy.\n\n"
-                + "What's new: a real 3D avatar in Chats and Talk; Talk is now "
-                + "live voice conversation (Gemini Live) - just talk, interrupt, "
-                + "and ask for quizzes/notes which another model prepares; the "
-                + "avatar's look, name and voice are edited by ASKING in Chats "
-                + "or Talk, and safe app settings can be changed by voice. "
-                + "Timer, home banner and the old Talk system are removed.\n\n"
+        body.addView(note("Golu Study Buddy 0.11.0 - your study buddy.\n\n"
+                + "What's new: the 3D avatar is gone - a Jarvis-style animated "
+                + "logo now sits at the very top (colour, style, animation, "
+                + "day/night controls, or just ask in chat). Three modes: Talk "
+                + "(voice-to-voice voice notes), Live (Gemini Live + auto "
+                + "tasks) and Play (offline voice quiz). Voice notes in Chats "
+                + "both ways, scheduled messages with notification reply, "
+                + "daily auto backup to your folder, and system alerts with "
+                + "GitHub update check. Backup now includes review cards too.\n\n"
                 + "Chats, library, files and memory stay on your device; only "
                 + "your messages, attached files and live voice go to Gemini."));
     }
@@ -534,6 +691,90 @@ public class SettingsActivity extends Activity {
                 refresh();
             }
         });
+    }
+
+
+    private static String logoStyleLabel(String style) {
+        for (int i = 0; i < LogoConfig.STYLE_KEYS.length; i++) {
+            if (LogoConfig.STYLE_KEYS[i].equals(style)) {
+                return LogoConfig.STYLE_NAMES[i];
+            }
+        }
+        return style == null ? "Arc Reactor" : style;
+    }
+
+    private static String logoThemeLabel(String theme) {
+        if ("day".equals(theme)) return "Day";
+        if ("night".equals(theme)) return "Night";
+        return "Auto (day/night)";
+    }
+
+    private void pickLogoStyle() {
+        LogoConfig cfg = LogoConfig.load(this);
+        int checked = 0;
+        for (int i = 0; i < LogoConfig.STYLE_KEYS.length; i++) {
+            if (LogoConfig.STYLE_KEYS[i].equals(cfg.style)) checked = i;
+        }
+        Ui.singleChoice(this, "Logo style", LogoConfig.STYLE_NAMES, checked,
+                new Ui.ChoiceCallback() {
+                    @Override public void onChoice(int index) {
+                        LogoConfig c = LogoConfig.load(SettingsActivity.this);
+                        c.style = LogoConfig.STYLE_KEYS[index];
+                        c.save(SettingsActivity.this);
+                        refresh();
+                    }
+                });
+    }
+
+    private void pickLogoColour() {
+        String[] items = new String[LogoConfig.COLOR_NAMES.length + 1];
+        System.arraycopy(LogoConfig.COLOR_NAMES, 0, items, 0,
+                LogoConfig.COLOR_NAMES.length);
+        items[items.length - 1] = "Custom (#RRGGBB)...";
+        Ui.singleChoice(this, "Logo colour", items, 0, new Ui.ChoiceCallback() {
+            @Override public void onChoice(int index) {
+                if (index < LogoConfig.COLOR_PRESETS.length) {
+                    LogoConfig c = LogoConfig.load(SettingsActivity.this);
+                    c.color = LogoConfig.COLOR_PRESETS[index];
+                    c.save(SettingsActivity.this);
+                    refresh();
+                } else {
+                    Ui.input(SettingsActivity.this, "Custom colour",
+                            "#RRGGBB, e.g. #FF8800", "",
+                            new Ui.InputCallback() {
+                                @Override public void onInput(String text) {
+                                    Integer parsed = LogoConfig.parseColor(text);
+                                    if (parsed == null) {
+                                        Ui.toast(SettingsActivity.this,
+                                                "Colour samajh nahi aaya");
+                                        return;
+                                    }
+                                    LogoConfig c = LogoConfig.load(
+                                            SettingsActivity.this);
+                                    c.color = parsed;
+                                    c.save(SettingsActivity.this);
+                                    refresh();
+                                }
+                            });
+                }
+            }
+        });
+    }
+
+    private void pickLogoTheme() {
+        LogoConfig cfg = LogoConfig.load(this);
+        int checked = "day".equals(cfg.theme) ? 1
+                : "night".equals(cfg.theme) ? 2 : 0;
+        Ui.singleChoice(this, "Day / Night",
+                new String[]{"Auto (time ke hisaab se)", "Day", "Night"},
+                checked, new Ui.ChoiceCallback() {
+                    @Override public void onChoice(int index) {
+                        LogoConfig c = LogoConfig.load(SettingsActivity.this);
+                        c.theme = index == 1 ? "day" : index == 2 ? "night" : "auto";
+                        c.save(SettingsActivity.this);
+                        refresh();
+                    }
+                });
     }
 
     /** Night mode: Light, Dark, or follow the phone (System). */

@@ -15,5 +15,9 @@ public class BootReceiver extends BroadcastReceiver {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         if (Prefs.isReminderOn(context)) ReminderReceiver.schedule(context);
         ReminderReceiver.scheduleAllCustom(context);
+        // v0.11.0: scheduled messages, daily auto backup, system alerts
+        try { ScheduleStore.rescheduleAll(context); } catch (Exception ignored) { }
+        try { AutoBackup.schedule(context); } catch (Exception ignored) { }
+        try { SystemAlerts.schedule(context); } catch (Exception ignored) { }
     }
 }

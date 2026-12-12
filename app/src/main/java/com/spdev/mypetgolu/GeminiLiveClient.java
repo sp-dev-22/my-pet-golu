@@ -72,7 +72,7 @@ public final class GeminiLiveClient {
         /** Human status line: Connecting, Listening, Thinking, Speaking... */
         void onStatus(String status);
 
-        /** Avatar state (Avatar3DView.STATE_*). */
+        /** Avatar state (JarvisLogoView.STATE_*). */
         void onAvatarState(int state);
 
         /** Transcript fragments; isUser true for the student's speech. */
@@ -145,7 +145,7 @@ public final class GeminiLiveClient {
         this.muted = muted;
         if (running && setupDone) {
             postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
-            postState(muted ? Avatar3DView.STATE_IDLE : Avatar3DView.STATE_LISTENING);
+            postState(muted ? JarvisLogoView.STATE_IDLE : JarvisLogoView.STATE_LISTENING);
         }
     }
 
@@ -168,7 +168,7 @@ public final class GeminiLiveClient {
         toolExecutor = Executors.newSingleThreadExecutor();
         startAudio();
         postStatus("Connecting to Gemini Live...");
-        postState(Avatar3DView.STATE_THINKING);
+        postState(JarvisLogoView.STATE_THINKING);
         connectThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -190,7 +190,7 @@ public final class GeminiLiveClient {
             toolExecutor.shutdownNow();
             toolExecutor = null;
         }
-        postState(Avatar3DView.STATE_IDLE);
+        postState(JarvisLogoView.STATE_IDLE);
         postMouth(0f);
         main.post(new Runnable() {
             @Override
@@ -412,8 +412,8 @@ public final class GeminiLiveClient {
             if (msg.has("setupComplete")) {
                 setupDone = true;
                 postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
-                postState(muted ? Avatar3DView.STATE_IDLE
-                        : Avatar3DView.STATE_LISTENING);
+                postState(muted ? JarvisLogoView.STATE_IDLE
+                        : JarvisLogoView.STATE_LISTENING);
                 return;
             }
             if (msg.has("error")) {
@@ -463,7 +463,7 @@ public final class GeminiLiveClient {
             flushPlayback();
             postMouth(0f);
             postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
-            postState(muted ? Avatar3DView.STATE_IDLE : Avatar3DView.STATE_LISTENING);
+            postState(muted ? JarvisLogoView.STATE_IDLE : JarvisLogoView.STATE_LISTENING);
         }
         JSONObject inputTr = content.optJSONObject("inputTranscription");
         if (inputTr != null) {
@@ -490,7 +490,7 @@ public final class GeminiLiveClient {
                             turnCompleteSeen = false;
                             playQueue.offer(pcm);
                             postStatus("Speaking...");
-                            postState(Avatar3DView.STATE_SPEAKING);
+                            postState(JarvisLogoView.STATE_SPEAKING);
                         }
                     }
                     String t = part.optString("text", "");
@@ -507,8 +507,8 @@ public final class GeminiLiveClient {
             if (playQueue.isEmpty()) {
                 postMouth(0f);
                 postStatus(muted ? "Muted - tap Mic to unmute" : "Listening...");
-                postState(muted ? Avatar3DView.STATE_IDLE
-                        : Avatar3DView.STATE_LISTENING);
+                postState(muted ? JarvisLogoView.STATE_IDLE
+                        : JarvisLogoView.STATE_LISTENING);
             }
         }
     }
@@ -517,7 +517,7 @@ public final class GeminiLiveClient {
         JSONArray calls = toolCall.optJSONArray("functionCalls");
         if (calls == null || calls.length() == 0) return;
         postStatus("Working on it...");
-        postState(Avatar3DView.STATE_THINKING);
+        postState(JarvisLogoView.STATE_THINKING);
         for (int i = 0; i < calls.length(); i++) {
             JSONObject call = calls.optJSONObject(i);
             if (call == null) continue;
@@ -836,8 +836,8 @@ public final class GeminiLiveClient {
                         if (turnCompleteSeen && running) {
                             postStatus(muted ? "Muted - tap Mic to unmute"
                                     : "Listening...");
-                            postState(muted ? Avatar3DView.STATE_IDLE
-                                    : Avatar3DView.STATE_LISTENING);
+                            postState(muted ? JarvisLogoView.STATE_IDLE
+                                    : JarvisLogoView.STATE_LISTENING);
                         }
                     }
                 }

@@ -62,7 +62,7 @@ public final class Backup {
     /** Format version this build reads and writes. */
     public static final int FORMAT_VERSION = 1;
     /** App version that wrote the backup (informational). */
-    public static final String APP_VERSION = "0.10.0";
+    public static final String APP_VERSION = "0.11.0";
 
     /** Largest data.json accepted on restore (50 MB of text is plenty). */
     private static final long MAX_DATA_JSON_BYTES = 50L * 1024L * 1024L;
@@ -74,7 +74,7 @@ public final class Backup {
         public String message = "";
         /** Plain-words error when ok is false. */
         public String error = "";
-        public int folders, files, library, chats, messages, skills, memories, sessions;
+        public int folders, files, library, chats, messages, skills, memories, sessions, reviewItems;
         /** Rows skipped during a restore (damaged rows). */
         public int skipped = 0;
         /** When the backup was written (0 = unknown). */
@@ -99,6 +99,8 @@ public final class Backup {
         b.append(", ").append(s.files).append(s.files == 1 ? " file" : " files");
         b.append(", ").append(s.skills).append(s.skills == 1 ? " skill" : " skills");
         b.append(", ").append(s.memories).append(s.memories == 1 ? " memory" : " memories");
+        b.append(", ").append(s.reviewItems)
+                .append(s.reviewItems == 1 ? " review card" : " review cards");
         return b.toString();
     }
 
@@ -233,6 +235,25 @@ public final class Backup {
             setArr.put(o);
         }
         app.put("settings", setArr);
+        // v0.11.0: SRS Revision Bank + Doubts Bank (review_items) - the
+        // long-standing backup gap is closed.
+        JSONArray reviewArr = new JSONArray();
+        List<AppDb.ReviewItem> reviewItems = appDb.listAllReviewItems();
+        for (AppDb.ReviewItem r : reviewItems) {
+            JSONObject o = new JSONObject();
+            o.put("kind", r.kind == null ? AppDb.REVIEW_SRS : r.kind);
+            o.put("topic", r.topic == null ? "" : r.topic);
+            o.put("question", r.question == null ? "" : r.question);
+            o.put("answer", r.answer == null ? "" : r.answer);
+            o.put("userAnswer", r.userAnswer == null ? "" : r.userAnswer);
+            o.put("explanation", r.explanation == null ? "" : r.explanation);
+            o.put("options", r.options == null ? "" : r.options);
+            o.put("due", r.due);
+            o.put("streak", r.streak);
+            o.put("created", r.created);
+            reviewArr.put(o);
+        }
+        app.put("reviewItems", reviewArr);
         data.put("appDb", app);
 
         // --- preferences (including the API key now - see Prefs)
@@ -251,6 +272,7 @@ public final class Backup {
         counts.put("messages", msgCount);
         counts.put("skills", skills.size());
         counts.put("memories", memories.size());
+        counts.put("reviewItems", reviewItems.size());
         manifest.put("counts", counts);
 
         ZipOutputStream zip = new ZipOutputStream(out);
@@ -282,6 +304,7 @@ public final class Backup {
         s.messages = msgCount;
         s.skills = skills.size();
         s.memories = memories.size();
+        s.reviewItems = reviewItems.size();
         s.exportedAt = System.currentTimeMillis();
         s.appVersion = APP_VERSION;
         s.message = describe(s);
@@ -617,6 +640,34 @@ public final class Backup {
             }
             // (v0.8.0: old backups may still carry an "appDb.sessions"
             // array - it is simply ignored now that Practice mode is gone)
+            // review items: SRS cards + doubts (v0.11.0; old backups
+            // simply have no such array and restore as before)
+            JSONArray reviewArr = optArr(data, "appDb", "reviewItems");
+            if (reviewArr != null) {
+                for (int i = 0; i < reviewArr.length(); i++) {
+                    try {
+                        JSONObject o = reviewArr.getJSONObject(i);
+                        if (o.optString("question", "").trim().isEmpty()) {
+                            skipped++;
+                            continue;
+                        }
+                        appDb.restoreReviewItem(
+                                o.optString("kind", AppDb.REVIEW_SRS),
+                                o.optString("topic", ""),
+                                o.optString("question", ""),
+                                o.optString("answer", ""),
+                                o.optString("userAnswer", ""),
+                                o.optString("explanation", ""),
+                                o.optString("options", ""),
+                                o.optLong("due", 0),
+                                o.optInt("streak", 0),
+                                o.optLong("created", System.currentTimeMillis()));
+                        s.reviewItems++;
+                    } catch (Exception ex) {
+                        skipped++;
+                    }
+                }
+            }
             // files: extract bytes from the zip (third pass) + register rows
             JSONArray filesArr = optArr(data, "userDb", "files");
             if (filesArr != null && filesArr.length() > 0) {
@@ -652,6 +703,9 @@ public final class Backup {
         // and any custom reminders the backup held
         if (Prefs.isReminderOn(c)) ReminderReceiver.schedule(c);
         ReminderReceiver.scheduleAllCustom(c);
+        try { ScheduleStore.rescheduleAll(c); } catch (Exception ignored) { }
+        try { AutoBackup.schedule(c); } catch (Exception ignored) { }
+        try { SystemAlerts.schedule(c); } catch (Exception ignored) { }
         s.ok = true;
         s.skipped = skipped;
         s.exportedAt = v.exportedAt;

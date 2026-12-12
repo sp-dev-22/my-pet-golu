@@ -35,10 +35,11 @@ public final class BuddyActions {
     public static JSONArray toolDeclarations() {
         JSONArray decls = new JSONArray();
         try {
-            decls.put(editAvatarDecl());
+            decls.put(editLogoDecl());
             decls.put(changeSettingDecl());
             decls.put(delegateDecl());
             decls.put(reminderDecl());
+            decls.put(scheduleMessageDecl());
         } catch (Exception ignored) {
             // plain strings/arrays only
         }
@@ -76,30 +77,43 @@ public final class BuddyActions {
         return d;
     }
 
-    private static JSONObject editAvatarDecl() throws Exception {
+    private static JSONObject editLogoDecl() throws Exception {
         JSONObject props = new JSONObject();
         props.put("name", stringProp("New name for the buddy"));
-        props.put("presentation", stringProp("Boy or girl buddy", "boy", "girl"));
-        props.put("hair_style", stringProp("Hair style", AvatarConfig.HAIR_STYLES));
-        props.put("hair_color", stringProp("Hair colour name or #RRGGBB"));
-        props.put("skin_color", stringProp("Body/skin/fur colour name or #RRGGBB"));
-        props.put("clothes_style", stringProp("Clothes style", AvatarConfig.CLOTHES_STYLES));
-        props.put("clothes_color", stringProp("Clothes colour name or #RRGGBB"));
-        props.put("hat", stringProp("Hat, or none to remove", AvatarConfig.HATS));
-        props.put("glasses", stringProp("Glasses, or none to remove", AvatarConfig.GLASSES));
-        props.put("accessory", stringProp("Accessory, or none to remove",
-                AvatarConfig.ACCESSORIES));
-        props.put("background_color", stringProp("Avatar background colour name or #RRGGBB"));
+        props.put("color", stringProp("Logo colour name or #RRGGBB"));
+        props.put("style", stringProp("Logo style",
+                "arc", "orbit", "wave", "particle", "dot"));
+        props.put("animation", stringProp("Logo animation", "on", "off"));
+        props.put("logo", stringProp("Show or hide the logo", "on", "off"));
+        props.put("theme", stringProp("Logo day/night theme",
+                "auto", "day", "night"));
         props.put("live_voice", stringProp(
-                "Gemini Live voice preset (applies from the next Talk session)",
-                AvatarConfig.LIVE_VOICES));
-        return decl("edit_avatar",
-                "Change how you (the buddy avatar) look, your name, or your live "
-                        + "voice. Call this whenever the student asks you to change "
-                        + "your appearance, name or voice, in any language. Send ONLY "
-                        + "the fields that change. The change is applied immediately "
-                        + "to the visible 3D avatar.",
+                "Gemini Live voice preset (applies from the next Live session)"));
+        return decl("edit_logo",
+                "Change your Jarvis-style animated logo (colour, style, "
+                        + "animation on/off, show/hide, day/night theme), your "
+                        + "name, or your live voice. Call this whenever the "
+                        + "student asks to change the logo/avatar look, name or "
+                        + "voice, in any language. Send ONLY the fields that "
+                        + "change. Applied immediately to the visible logo.",
                 props);
+    }
+
+    private static JSONObject scheduleMessageDecl() throws Exception {
+        JSONObject props = new JSONObject();
+        props.put("datetime", stringProp(
+                "When to send the scheduled message, Asia/Kolkata wall time, "
+                        + "exactly YYYY-MM-DD HH:mm (24-hour)."));
+        props.put("text", stringProp(
+                "The message/question to ask the student at that time, in "
+                        + "the student's language, e.g. a reminder question."));
+        return decl("schedule_message",
+                "Schedule a message from you to the student at a date/time. "
+                        + "It appears in chat then, with a notification the "
+                        + "student can reply to directly. Use when they ask to "
+                        + "be reminded/asked about something at a specific time "
+                        + "and a conversational follow-up makes sense.",
+                props, "datetime", "text");
     }
 
     private static JSONObject changeSettingDecl() throws Exception {
@@ -166,16 +180,19 @@ public final class BuddyActions {
                                      Runnable onAvatarEdited) {
         if (args == null) args = new JSONObject();
         try {
-            if ("edit_avatar".equals(name)) {
-                String summary = AvatarConfig.applyEdit(ctx, args);
+            if ("edit_logo".equals(name) || "edit_avatar".equals(name)) {
+                String summary = LogoConfig.applyEdit(ctx, args);
                 if (summary.isEmpty()) {
-                    return result(false, "Nothing changed - the requested look "
-                            + "was already set or not understood.");
+                    return result(false, "Nothing changed - the requested logo "
+                            + "change was already set or not understood.");
                 }
                 if (onAvatarEdited != null) onAvatarEdited.run();
-                JSONObject r = result(true, "Avatar updated: " + summary);
-                r.put("avatar", AvatarConfig.load(ctx).describe());
+                JSONObject r = result(true, "Logo updated: " + summary);
+                r.put("logo", LogoConfig.load(ctx).describe());
                 return r;
+            }
+            if ("schedule_message".equals(name)) {
+                return scheduleMessage(ctx, args);
             }
             if ("change_app_setting".equals(name)) {
                 String setting = args.optString("setting", "").trim();
@@ -270,7 +287,7 @@ public final class BuddyActions {
                 edit.put("name", v);
             } catch (Exception ignored) {
             }
-            String summary = AvatarConfig.applyEdit(ctx, edit);
+            String summary = LogoConfig.applyEdit(ctx, edit);
             return summary.isEmpty() ? null : "Done - " + summary + ".";
         }
         if ("live_voice".equals(s) || "voice".equals(s)) {
@@ -279,7 +296,7 @@ public final class BuddyActions {
                 edit.put("live_voice", v);
             } catch (Exception ignored) {
             }
-            String summary = AvatarConfig.applyEdit(ctx, edit);
+            String summary = LogoConfig.applyEdit(ctx, edit);
             return summary.isEmpty() ? null
                     : "Done - " + summary + ". It applies from the next Talk session.";
         }
@@ -461,6 +478,32 @@ public final class BuddyActions {
         String msg = ReminderReceiver.scheduleCustomReminders(ctx, one);
         return result(true, msg == null ? "Reminder set for " + when + "."
                 : msg);
+    }
+
+    private static JSONObject scheduleMessage(Context ctx, JSONObject args)
+            throws Exception {
+        String when = args.optString("datetime", "").trim();
+        String text = args.optString("text", "").trim();
+        if (when.isEmpty() || text.isEmpty()) {
+            return result(false, "Scheduled message needs date/time and text.");
+        }
+        java.text.SimpleDateFormat df =
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        df.setLenient(false);
+        df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
+        long trigger;
+        try {
+            trigger = df.parse(when).getTime();
+        } catch (Exception e) {
+            return result(false, "Could not read the time \"" + when
+                    + "\" - use YYYY-MM-DD HH:mm.");
+        }
+        if (trigger <= System.currentTimeMillis()) {
+            return result(false, "That time is in the past.");
+        }
+        ScheduleStore.schedule(ctx, trigger, text);
+        return result(true, "Scheduled message set for " + when
+                + ". It will appear in chat with a notification then.");
     }
 
     private BuddyActions() {

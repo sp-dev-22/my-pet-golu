@@ -7,7 +7,12 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.util.Base64;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -23,6 +28,8 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,7 +43,7 @@ import java.util.List;
  * The 3D avatar sits above the messages (v0.10.0) and is edited by
  * asking in the chat itself - a local Hindi/Hinglish/English parser
  * catches common edits instantly, and the model's [AVATAR: {...}]
- * marker (see AvatarConfig.markerInstruction) covers the rest. The
+ * marker (see LogoConfig.markerInstruction) covers the rest. The
  * marker is stripped before the reply is displayed or saved.
  */
 public class ChatActivity extends Activity {
@@ -56,7 +63,7 @@ public class ChatActivity extends Activity {
     private TextView skillBtn;
     private TextView apiBtn;
     private TextView statusView;
-    private Avatar3DView avatar;
+    private JarvisLogoView avatar;
     private TextView avatarNameView;
     private EditText input;
     private TextView sendBtn;
@@ -78,6 +85,20 @@ public class ChatActivity extends Activity {
     public static final String EXTRA_AUTO_SEND = "auto_send_text";
 
     private final java.util.Set<Long> selectedPairs = new java.util.HashSet<>();
+
+    // v0.11.0 voice notes
+    private static final int REQ_MIC_CHAT = 4201;
+    private MediaRecorder recorder;
+    private File recordingFile;
+    private long recordingStart;
+    private TextView micBtn;
+    private TextView voiceReplyBtn;
+    private boolean voiceReplyOn = false;
+    private boolean replyAsVoice = false;
+    private boolean resumedFlag = false;
+    private VoiceEngine ttsEngine;
+    private MediaPlayer notePlayer;
+    private long playingMsgId = -1;
 
     private final List<UserDb.UserFile> attachedFiles = new ArrayList<>();
     private final List<AiDb.Item> attachedItems = new ArrayList<>();
@@ -129,35 +150,14 @@ public class ChatActivity extends Activity {
         bar.addView(apiBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
 
-        // 3D avatar strip: the buddy, visible in every chat. Edited by
-        // asking here (or in Talk Live) - there is no settings panel.
-        LinearLayout avatarStrip = new LinearLayout(this);
-        avatarStrip.setOrientation(LinearLayout.HORIZONTAL);
-        avatarStrip.setGravity(Gravity.CENTER_VERTICAL);
-        avatarStrip.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
-                Ui.dp(this, 10), Ui.dp(this, 2));
-        avatar = new Avatar3DView(this);
-        avatarStrip.addView(avatar, new LinearLayout.LayoutParams(
-                Ui.dp(this, 104), Ui.dp(this, 104)));
-        LinearLayout avatarText = new LinearLayout(this);
-        avatarText.setOrientation(LinearLayout.VERTICAL);
+        // v0.11.0 Jarvis logo strip: very top, up to 10% of screen
+        // height, logo exactly centered, waves use the full width.
+        avatar = new JarvisLogoView(this);
+        root.addView(avatar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
         avatarNameView = new TextView(this);
-        avatarNameView.setText(Prefs.getBuddyName(this));
-        avatarNameView.setTextSize(16f);
-        avatarNameView.setTypeface(Typeface.DEFAULT_BOLD);
-        avatarNameView.setTextColor(Ui.INK);
-        avatarText.addView(avatarNameView, Ui.matchWrap());
-        TextView avatarHint = new TextView(this);
-        avatarHint.setText("Mera look badalna ho to bas bol do - "
-                + "\"baal neele kar do\", \"topi pehna do\"");
-        avatarHint.setTextSize(12f);
-        avatarHint.setTextColor(Ui.MUTED);
-        avatarText.addView(avatarHint, Ui.matchWrap());
-        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        atLp.leftMargin = Ui.dp(this, 8);
-        avatarStrip.addView(avatarText, atLp);
-        root.addView(avatarStrip, Ui.matchWrap());
+        avatarNameView.setVisibility(View.GONE);
 
         // thinking status
         statusView = new TextView(this);
@@ -203,6 +203,25 @@ public class ChatActivity extends Activity {
         chipRow.setGravity(Gravity.CENTER);
         chipRow.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
         chipRow.addView(attachChip, Ui.wrapWrap());
+        voiceReplyBtn = new TextView(this);
+        voiceReplyBtn.setText("Voice reply: OFF");
+        voiceReplyBtn.setTextSize(12f);
+        voiceReplyBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        voiceReplyBtn.setTextColor(Ui.ACCENT_DARK);
+        voiceReplyBtn.setGravity(Gravity.CENTER);
+        voiceReplyBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        voiceReplyBtn.setBackground(Ui.pill(this, Ui.CHIP_BG, Ui.LINE, 12));
+        voiceReplyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                voiceReplyOn = !voiceReplyOn;
+                voiceReplyBtn.setText(voiceReplyOn ? "Voice reply: ON" : "Voice reply: OFF");
+                Ui.toast(ChatActivity.this, voiceReplyOn
+                        ? "Golu ke jawab voice note me aayenge"
+                        : "Golu ke jawab text me aayenge");
+            }
+        });
+        chipRow.addView(voiceReplyBtn, Ui.wrapWrap());
         root.addView(chipRow, Ui.matchWrap());
 
         // bottom input row: + attach, text, send
@@ -235,6 +254,22 @@ public class ChatActivity extends Activity {
         input.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         inputRow.addView(input, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        micBtn = new TextView(this);
+        micBtn.setText("\uD83C\uDFA4");
+        micBtn.setTextSize(18f);
+        micBtn.setGravity(Gravity.CENTER);
+        micBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        micBtn.setBackground(Ui.pill(this, Ui.CHIP_BG, Ui.LINE, 14));
+        micBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onMicTapped();
+            }
+        });
+        LinearLayout.LayoutParams micLp = Ui.wrapWrap();
+        micLp.leftMargin = Ui.dp(this, 6);
+        inputRow.addView(micBtn, micLp);
 
         sendBtn = new TextView(this);
         sendBtn.setText("Send");
@@ -329,6 +364,8 @@ public class ChatActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumedFlag = true;
+        AppState.setForeground("chats");
         if (avatar != null) {
             avatar.onResume();
             avatar.refreshFromPrefs();
@@ -348,6 +385,10 @@ public class ChatActivity extends Activity {
 
     @Override
     protected void onPause() {
+        resumedFlag = false;
+        AppState.clearForeground("chats");
+        stopRecording(true);
+        stopNotePlayback();
         if (avatar != null) avatar.onPause();
         super.onPause();
     }
@@ -752,8 +793,8 @@ public class ChatActivity extends Activity {
         statusView.setText(Prefs.getBuddyName(this) + " is thinking...");
         statusView.setVisibility(b ? View.VISIBLE : View.GONE);
         if (avatar != null) {
-            avatar.setState(b ? Avatar3DView.STATE_THINKING
-                    : Avatar3DView.STATE_IDLE);
+            avatar.setState(b ? JarvisLogoView.STATE_THINKING
+                    : JarvisLogoView.STATE_IDLE);
         }
     }
 
@@ -761,7 +802,7 @@ public class ChatActivity extends Activity {
     private void onAvatarEdited(String summary) {
         if (avatar != null) {
             avatar.refreshFromPrefs();
-            avatar.celebrate();
+            avatar.setState(JarvisLogoView.STATE_SPEAKING);
         }
         if (avatarNameView != null) {
             avatarNameView.setText(Prefs.getBuddyName(this));
@@ -770,7 +811,7 @@ public class ChatActivity extends Activity {
             input.setHint("Ask " + Prefs.getBuddyName(this) + "...");
         }
         if (summary != null && !summary.isEmpty()) {
-            Ui.toast(this, "Avatar updated: " + summary);
+            Ui.toast(this, "Logo updated: " + summary);
         }
     }
 
@@ -813,13 +854,28 @@ public class ChatActivity extends Activity {
         // of an old message must not restyle the buddy again.
         String localAvatarSummary = "";
         if (storeUserMessage) {
-            JSONObject localEdit = AvatarConfig.parseLocalEdit(sendText);
+            JSONObject localEdit = LogoConfig.parseLocalEdit(sendText);
             if (localEdit != null) {
-                localAvatarSummary = AvatarConfig.applyEdit(this, localEdit);
+                localAvatarSummary = LogoConfig.applyEdit(this, localEdit);
                 if (!localAvatarSummary.isEmpty()) {
                     onAvatarEdited(localAvatarSummary);
                 }
             }
+        }
+        // v0.11.0 schedule message asked in chat ("5 baje yaad dilana...")
+        if (storeUserMessage && localAvatarSummary.isEmpty()
+                && ScheduleStore.scheduleFromText(this, sendText)) {
+            db.addMessage(chatId, AppDb.ROLE_USER, storedText, "text");
+            Stats.recordStudyDay(this);
+            db.addMessage(chatId, AppDb.ROLE_AI,
+                    "Theek hai bhai, schedule kar diya. Us samay main chat me "
+                            + "message bhejunga aur notification bhi milega - "
+                            + "notification se seedha jawab bhi de sakte ho.",
+                    "text");
+            clearAttachments();
+            refreshMessages();
+            scrollToBottom();
+            return;
         }
         if (!Prefs.hasApiKey(this)) {
             if (!localAvatarSummary.isEmpty()) {
@@ -898,10 +954,10 @@ public class ChatActivity extends Activity {
                                     public void onOk(String reply) {
                                         // [AVATAR:] first: apply the edit,
                                         // never display/save the marker
-                                        AvatarConfig.MarkerParse avatarParsed =
-                                                AvatarConfig.extractMarker(reply);
+                                        LogoConfig.MarkerParse avatarParsed =
+                                                LogoConfig.extractMarker(reply);
                                         if (avatarParsed.edit != null) {
-                                            String avatarSummary = AvatarConfig.applyEdit(
+                                            String avatarSummary = LogoConfig.applyEdit(
                                                     ChatActivity.this, avatarParsed.edit);
                                             if (!avatarSummary.isEmpty()) {
                                                 onAvatarEdited(avatarSummary);
@@ -912,7 +968,18 @@ public class ChatActivity extends Activity {
                                         Skills.MemoryParse parsed =
                                                 Skills.extractMemories(remParsed.cleaned);
                                         String clean = parsed.cleaned;
-                                        long msgId = db.addMessage(chatId, AppDb.ROLE_AI, clean, "text");
+                                        long msgId = db.addMessage(chatId, AppDb.ROLE_AI, clean,
+                                                (replyAsVoice || voiceReplyOn)
+                                                        ? "voice_ai" : "text");
+                                        replyAsVoice = false;
+                                        if (!resumedFlag) {
+                                            ScheduleReceiver.showMessageNotification(
+                                                    ChatActivity.this,
+                                                    Prefs.getBuddyName(ChatActivity.this),
+                                                    clean.length() > 120
+                                                            ? clean.substring(0, 120) + "..."
+                                                            : clean);
+                                        }
                                         boolean saved = autoSave(clean, skills, msgId, sendText);
                                         int remembered = Skills.saveMemories(
                                                 ChatActivity.this, db, parsed.facts);
@@ -923,13 +990,13 @@ public class ChatActivity extends Activity {
                                         scrollToBottom();
                                         setBusy(false);
                                         if (avatar != null) {
-                                            avatar.setState(Avatar3DView.STATE_SPEAKING);
+                                            avatar.setState(JarvisLogoView.STATE_SPEAKING);
                                             avatar.postDelayed(new Runnable() {
                                                 @Override
                                                 public void run() {
                                                     if (!busy) {
                                                         avatar.setState(
-                                                                Avatar3DView.STATE_IDLE);
+                                                                JarvisLogoView.STATE_IDLE);
                                                     }
                                                 }
                                             }, 1800);
@@ -1113,6 +1180,285 @@ public class ChatActivity extends Activity {
         }).start();
     }
 
+    // ------------------------------------------------------- voice notes
+
+    private String voiceDurationLabel(AppDb.Msg msg) {
+        if (msg.kind != null && msg.kind.startsWith("voice_user:")) {
+            String[] parts = msg.kind.split(":");
+            if (parts.length >= 3) {
+                try {
+                    int sec = Integer.parseInt(parts[2]);
+                    return String.format(java.util.Locale.US, "%d:%02d",
+                            sec / 60, sec % 60);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        int sec = Math.max(2, (msg.text == null ? 0 : msg.text.length()) / 14);
+        return String.format(java.util.Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    private void onMicTapped() {
+        if (recorder != null) {
+            stopRecording(false);
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                    REQ_MIC_CHAT);
+            return;
+        }
+        startRecording();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC_CHAT && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startRecording();
+        } else if (requestCode == REQ_MIC_CHAT) {
+            Ui.toast(this, "Mic permission denied - voice note nahi bhej sakte");
+        }
+    }
+
+    private void startRecording() {
+        try {
+            File dir = new File(getFilesDir(), "voicenotes");
+            if (!dir.exists()) dir.mkdirs();
+            recordingFile = new File(dir, "vn_" + System.currentTimeMillis() + ".m4a");
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setOutputFile(recordingFile.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            recordingStart = System.currentTimeMillis();
+            micBtn.setText("\u23F9");
+            micBtn.setBackground(Ui.pill(this, Ui.RED, 0, 14));
+            if (avatar != null) avatar.setState(JarvisLogoView.STATE_LISTENING);
+            Ui.toast(this, "Recording... rokne ke liye phir tap karo");
+        } catch (Exception e) {
+            recorder = null;
+            Ui.toast(this, "Recording shuru nahi hui: " + e.getMessage());
+        }
+    }
+
+    /** Stops recording; unless discard, sends the note to Gemini as audio. */
+    private void stopRecording(boolean discard) {
+        if (recorder == null) return;
+        MediaRecorder r = recorder;
+        recorder = null;
+        if (micBtn != null) {
+            micBtn.setText("\uD83C\uDFA4");
+            micBtn.setBackground(Ui.pill(this, Ui.CHIP_BG, Ui.LINE, 14));
+        }
+        if (avatar != null) avatar.setState(JarvisLogoView.STATE_IDLE);
+        try {
+            r.stop();
+        } catch (Exception ignored) {
+        }
+        try {
+            r.release();
+        } catch (Exception ignored) {
+        }
+        if (discard || recordingFile == null || !recordingFile.exists()
+                || recordingFile.length() < 1024) {
+            if (!discard) Ui.toast(this, "Bahut chhoti recording thi, bhej nahi paya");
+            return;
+        }
+        int durSec = (int) Math.max(1,
+                (System.currentTimeMillis() - recordingStart) / 1000);
+        sendVoiceNote(recordingFile, durSec);
+    }
+
+    private void sendVoiceNote(final File file, final int durSec) {
+        if (busy) return;
+        if (!Prefs.hasApiKey(this)) {
+            Ui.toast(this, "Add your Gemini API key in Settings");
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        final List<AppDb.Msg> history = db.lastMessages(chatId, 12);
+        db.addMessage(chatId, AppDb.ROLE_USER,
+                "\uD83C\uDFA4 Voice note (" + durSec + "s)",
+                "voice_user:" + file.getName() + ":" + durSec);
+        Stats.recordStudyDay(this);
+        refreshMessages();
+        scrollToBottom();
+        setBusy(true);
+        replyAsVoice = true;
+        final String model = chat.model == null ? Prefs.getAgentModel(this) : chat.model;
+        final String apiKey = resolveChatApiKey();
+        final String systemPrompt = Skills.effectivePrompt(this, db, currentSkills());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String b64 = null;
+                try {
+                    byte[] bytes = new byte[(int) file.length()];
+                    FileInputStream fin = new FileInputStream(file);
+                    int off = 0;
+                    int n;
+                    while ((n = fin.read(bytes, off, bytes.length - off)) > 0) {
+                        off += n;
+                    }
+                    fin.close();
+                    b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                } catch (Exception ignored) {
+                }
+                final String audioB64 = b64;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (audioB64 == null) {
+                            setBusy(false);
+                            replyAsVoice = false;
+                            Ui.toast(ChatActivity.this, "Voice note padh nahi paya");
+                            return;
+                        }
+                        JSONArray contents = GeminiClient.historyContents(history);
+                        List<JSONObject> parts = new ArrayList<>();
+                        parts.add(GeminiClient.textPart(
+                                "User ne ek voice note bheja hai. Use suno aur "
+                                        + "usi ki bhasha me jawab do. Jawab chhota aur "
+                                        + "bolne layak rakho, kyunki ye voice note "
+                                        + "ke roop me sunaya jayega."));
+                        parts.add(GeminiClient.inlineDataPart("audio/mp4", audioB64));
+                        contents.put(GeminiClient.content("user", parts));
+                        GeminiClient.generate(apiKey, model, systemPrompt, contents,
+                                false, new GeminiClient.Callback() {
+                                    @Override
+                                    public void onOk(String reply) {
+                                        LogoConfig.MarkerParse parsed =
+                                                LogoConfig.extractMarker(reply);
+                                        if (parsed.edit != null) {
+                                            String s = LogoConfig.applyEdit(
+                                                    ChatActivity.this, parsed.edit);
+                                            if (!s.isEmpty()) onAvatarEdited(s);
+                                        }
+                                        Skills.MemoryParse mem =
+                                                Skills.extractMemories(parsed.cleaned);
+                                        String clean = mem.cleaned;
+                                        db.addMessage(chatId, AppDb.ROLE_AI, clean,
+                                                "voice_ai");
+                                        Skills.saveMemories(ChatActivity.this, db,
+                                                mem.facts);
+                                        refreshMessages();
+                                        scrollToBottom();
+                                        setBusy(false);
+                                        replyAsVoice = false;
+                                        if (!resumedFlag) {
+                                            ScheduleReceiver.showMessageNotification(
+                                                    ChatActivity.this,
+                                                    Prefs.getBuddyName(ChatActivity.this),
+                                                    "Voice note jawab aaya hai");
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        setBusy(false);
+                                        replyAsVoice = false;
+                                        Ui.showErrorDialog(ChatActivity.this,
+                                                "Gemini error", message);
+                                    }
+                                });
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Plays a voice-note widget: user notes from file, AI notes via TTS. */
+    private void playVoiceNote(final AppDb.Msg msg) {
+        if (playingMsgId == msg.id) {
+            stopNotePlayback();
+            refreshMessages();
+            return;
+        }
+        stopNotePlayback();
+        playingMsgId = msg.id;
+        refreshMessages();
+        if (msg.kind != null && msg.kind.startsWith("voice_user:")) {
+            String[] parts = msg.kind.split(":");
+            File f = parts.length >= 2
+                    ? new File(new File(getFilesDir(), "voicenotes"), parts[1])
+                    : null;
+            if (f == null || !f.exists()) {
+                playingMsgId = -1;
+                Ui.toast(this, "Ye voice note file ab nahi hai");
+                refreshMessages();
+                return;
+            }
+            try {
+                notePlayer = new MediaPlayer();
+                notePlayer.setDataSource(f.getAbsolutePath());
+                notePlayer.setOnCompletionListener(
+                        new MediaPlayer.OnCompletionListener() {
+                            @Override
+                            public void onCompletion(MediaPlayer mp) {
+                                stopNotePlayback();
+                                refreshMessages();
+                            }
+                        });
+                notePlayer.prepare();
+                notePlayer.start();
+                if (avatar != null) avatar.setState(JarvisLogoView.STATE_SPEAKING);
+            } catch (Exception e) {
+                playingMsgId = -1;
+                Ui.toast(this, "Voice note play nahi hua");
+                refreshMessages();
+            }
+        } else {
+            // AI voice note: no audio file - TTS reads the hidden text
+            if (ttsEngine == null) {
+                ttsEngine = new VoiceEngine(this, new VoiceEngine.Listener() {
+                    @Override public void onState(int state) { }
+                    @Override public void onPartial(String text) { }
+                    @Override public void onResult(String text) { }
+                    @Override public void onError(String message) {
+                        playingMsgId = -1;
+                        refreshMessages();
+                    }
+                    @Override public void onLevel(float level) {
+                        if (avatar != null) avatar.setLevel(level);
+                    }
+                    @Override public void onSpeakingDone() {
+                        playingMsgId = -1;
+                        if (avatar != null) {
+                            avatar.setState(JarvisLogoView.STATE_IDLE);
+                            avatar.setLevel(0f);
+                        }
+                        refreshMessages();
+                    }
+                });
+            }
+            if (avatar != null) avatar.setState(JarvisLogoView.STATE_SPEAKING);
+            ttsEngine.speak(msg.text);
+        }
+    }
+
+    private void stopNotePlayback() {
+        playingMsgId = -1;
+        if (notePlayer != null) {
+            try { notePlayer.stop(); } catch (Exception ignored) { }
+            try { notePlayer.release(); } catch (Exception ignored) { }
+            notePlayer = null;
+        }
+        if (ttsEngine != null) ttsEngine.stopSpeaking();
+        if (avatar != null) {
+            avatar.setState(JarvisLogoView.STATE_IDLE);
+            avatar.setLevel(0f);
+        }
+    }
+
     // ------------------------------------------------------------------ adapter
 
     private class MsgAdapter extends BaseAdapter {
@@ -1154,7 +1500,22 @@ public class ChatActivity extends Activity {
             row.setPadding(0, Ui.dp(ChatActivity.this, 3), 0, Ui.dp(ChatActivity.this, 3));
 
             TextView bubble = new TextView(ChatActivity.this);
+            final boolean isVoice = msg.kind != null
+                    && msg.kind.startsWith("voice_");
             String shown = msg.text;
+            if (isVoice) {
+                boolean playing = playingMsgId == msg.id;
+                shown = (playing ? "\u23F8 " : "\u25B6 ")
+                        + "\u2582\u2585\u2583\u2587\u2585\u2582\u2584\u2586\u2583\u2585 "
+                        + voiceDurationLabel(msg)
+                        + (mine ? "" : "  (long-press: text)");
+                bubble.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        playVoiceNote(msg);
+                    }
+                });
+            }
             if (isWebAppMessage(msg)) {
                 // never dump the raw HTML in the chat: a compact card instead
                 shown = "[Web app] " + WebAppUtil.extractTitle(msg.text, "Web app")

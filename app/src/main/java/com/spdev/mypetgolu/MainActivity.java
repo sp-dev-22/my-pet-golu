@@ -24,7 +24,7 @@ import android.widget.TextView;
  */
 public class MainActivity extends Activity {
 
-    private Avatar3DView avatar;
+    private JarvisLogoView avatar;
     private TextView status;
 
     // Night mode / accent this Home instance was built with, so onResume
@@ -70,6 +70,9 @@ public class MainActivity extends Activity {
 
         setContentView(buildUi());
         status.setText(Prefs.getBuddyName(this) + " is happy");
+        try { ScheduleStore.rescheduleAll(this); } catch (Exception ignored) { }
+        try { AutoBackup.schedule(this); } catch (Exception ignored) { }
+        try { SystemAlerts.schedule(this); } catch (Exception ignored) { }
     }
 
     @Override
@@ -111,8 +114,20 @@ public class MainActivity extends Activity {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
 
-        avatar = new Avatar3DView(this);
+        // v0.11.0: Jarvis logo at the very top, within the top 10%
+        // strip, exactly centered; waves use the full width.
+        avatar = new JarvisLogoView(this);
         column.addView(avatar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
+        TextView homeHint = new TextView(this);
+        homeHint.setText(Prefs.getBuddyName(this)
+                + " — Talk, Live ya Play, kuch bhi chuno!");
+        homeHint.setTextSize(15f);
+        homeHint.setTextColor(Ui.MUTED);
+        homeHint.setGravity(Gravity.CENTER);
+        homeHint.setPadding(dp(16), dp(10), dp(16), dp(10));
+        column.addView(homeHint, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         column.addView(buildBottomArea(), new LinearLayout.LayoutParams(
@@ -133,7 +148,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        slp.topMargin = dp(14);
+        slp.topMargin = JarvisLogoView.stripHeightPx(this) + dp(6);
         root.addView(status, slp);
 
         return root;
@@ -159,23 +174,29 @@ public class MainActivity extends Activity {
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         row1.addView(navButton("Chats", ChatListActivity.class));
-        row1.addView(navButton("Talk", ConversationActivity.class));
-        row1.addView(navButton("Library", LibraryActivity.class));
+        row1.addView(navButton("Talk", TalkActivity.class));
+        row1.addView(navButton("Live", ConversationActivity.class));
         panel.addView(row1);
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(navButton("Play", PlayActivity.class));
+        row2.addView(navButton("Library", LibraryActivity.class));
         row2.addView(navButton("Files", FilesActivity.class));
-        row2.addView(navButton("Skills", SkillsActivity.class));
-        row2.addView(navButton("Memory", MemoryActivity.class));
         panel.addView(row2);
 
         LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.addView(navButton("Skills", SkillsActivity.class));
+        row3.addView(navButton("Memory", MemoryActivity.class));
         row3.addView(navButton("Review", ReviewActivity.class));
-        row3.addView(navButton("Reminders", RemindersActivity.class));
-        row3.addView(navButton("Settings", SettingsActivity.class));
         panel.addView(row3);
+
+        LinearLayout row4 = new LinearLayout(this);
+        row4.setOrientation(LinearLayout.HORIZONTAL);
+        row4.addView(navButton("Reminders", RemindersActivity.class));
+        row4.addView(navButton("Settings", SettingsActivity.class));
+        panel.addView(row4);
 
         return panel;
     }

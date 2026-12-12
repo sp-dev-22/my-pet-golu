@@ -811,6 +811,18 @@ public final class Prefs {
             o.put("skills_seeded_v92", p.getBoolean(K_SKILLS_SEEDED_V92, false));
             o.put("skills_seeded_v93", p.getBoolean(K_SKILLS_SEEDED_V93, false));
             o.put("sp_ai_agent_removed_v94", p.getBoolean(K_SP_AI_AGENT_REMOVED_V94, false));
+            // v0.11.0: Jarvis logo, scheduled messages, auto backup,
+            // system alerts - plain pref values, backed up as-is.
+            String[] v11Strings = {"logo_style", "logo_theme", "scheduled_messages",
+                    "autobackup_folder_uri", "autobackup_last_error",
+                    "sysalert_alerted_key"};
+            for (String k : v11Strings) o.put(k, p.getString(k, ""));
+            String[] v11Bools = {"logo_animation", "logo_on", "autobackup_on",
+                    "sysalert_on"};
+            for (String k : v11Bools) o.put(k, p.getBoolean(k, true));
+            o.put("logo_color", p.getInt("logo_color", 0));
+            o.put("autobackup_last", p.getLong("autobackup_last", 0));
+            o.put("sysalert_last_check", p.getLong("sysalert_last_check", 0));
         } catch (Exception ignored) {
             // org.json only throws for invalid values; these are all plain types
         }
@@ -876,6 +888,20 @@ public final class Prefs {
         if (o.has("skills_seeded_v92")) e.putBoolean(K_SKILLS_SEEDED_V92, o.optBoolean("skills_seeded_v92", false));
         if (o.has("skills_seeded_v93")) e.putBoolean(K_SKILLS_SEEDED_V93, o.optBoolean("skills_seeded_v93", false));
         if (o.has("sp_ai_agent_removed_v94")) e.putBoolean(K_SP_AI_AGENT_REMOVED_V94, o.optBoolean("sp_ai_agent_removed_v94", false));
+        String[] v11Strings = {"logo_style", "logo_theme", "scheduled_messages",
+                "autobackup_folder_uri", "autobackup_last_error",
+                "sysalert_alerted_key"};
+        for (String k : v11Strings) {
+            if (o.has(k)) e.putString(k, o.optString(k, ""));
+        }
+        String[] v11Bools = {"logo_animation", "logo_on", "autobackup_on",
+                "sysalert_on"};
+        for (String k : v11Bools) {
+            if (o.has(k)) e.putBoolean(k, o.optBoolean(k, true));
+        }
+        if (o.has("logo_color")) e.putInt("logo_color", o.optInt("logo_color", 0));
+        if (o.has("autobackup_last")) e.putLong("autobackup_last", o.optLong("autobackup_last", 0));
+        if (o.has("sysalert_last_check")) e.putLong("sysalert_last_check", o.optLong("sysalert_last_check", 0));
         e.apply();
         // safety net: a backup that carried a key list but no single key
         // (or a default id pointing nowhere) still leaves the single-key

@@ -51,9 +51,24 @@
             android:name=".ConversationActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
             android:exported="false"
-            android:label="Talk Live"
+            android:label="Live"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".TalkActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Talk"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PlayActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Play"
+            android:screenOrientation="portrait" />
 
         <activity
             android:name=".ReaderActivity"
@@ -141,6 +156,18 @@
 
         <receiver
             android:name=".ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ScheduleReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".AutoBackup$Receiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".SystemAlerts$Receiver"
             android:exported="false" />
 
         <receiver

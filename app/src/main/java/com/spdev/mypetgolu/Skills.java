@@ -594,11 +594,6 @@ public final class Skills {
             base = base.replaceAll("(?<!window\\.)Golu",
                     java.util.regex.Matcher.quoteReplacement(buddy));
         }
-        if (c != null && AvatarConfig.load(c).isGirl()) {
-            base = base + "\nYou are a girl. Speak in the first person as a friendly girl: "
-                    + "in Hindi or Hinglish use feminine forms (for example \"main karti hoon\", "
-                    + "\"main gayi thi\"), and in English use a warm, friendly girl's tone.";
-        }
         if (Prefs.isMemoryEnabled(c)) {
             String mem = db.memoryBlock();
             if (!mem.isEmpty()) base = base + mem;
@@ -633,10 +628,10 @@ public final class Skills {
                             java.util.Locale.US);
             df.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Kolkata"));
             base = base + "\nToday is " + df.format(new java.util.Date()) + " IST.";
-            // v0.10.0: the 3D avatar is edited by asking - teach the
-            // model the [AVATAR:] marker (stripped before display/save
+            // v0.11.0: the Jarvis logo is edited by asking - teach the
+            // model the [[LOGO:]] marker (stripped before display/save
             // by ChatActivity, same as [MEMORY:]/[REMINDER:]).
-            if (c != null) base = base + AvatarConfig.markerInstruction(c);
+            if (c != null) base = base + LogoConfig.markerInstruction(c);
         }
         return base;
     }
