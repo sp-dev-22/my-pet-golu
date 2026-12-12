@@ -68,6 +68,15 @@ public final class GeminiLiveClient {
     private static final int MIC_RATE = 16000;
     private static final int PLAY_RATE = 24000;
 
+    /**
+     * Playback gain for the Live voice (v0.11.1: it was very quiet).
+     * Applied in software with a soft limiter (see applyGain), on top
+     * of routing playback as USAGE_MEDIA to the loudspeaker at full
+     * track volume - the old USAGE_VOICE_COMMUNICATION route used
+     * the quiet voice-call stream / earpiece path on many phones.
+     */
+    private static final float PLAYBACK_GAIN = 1.8f;
+
     public interface Listener {
         /** Human status line: Connecting, Listening, Thinking, Speaking... */
         void onStatus(String status);
@@ -704,7 +713,11 @@ public final class GeminiLiveClient {
         if (audioManager != null) {
             previousAudioMode = audioManager.getMode();
             previousSpeakerphone = audioManager.isSpeakerphoneOn();
-            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            // v0.11.1: normal (media) mode + speakerphone, so the
+            // Live voice plays loud on the loudspeaker. The mic
+            // still uses the VOICE_COMMUNICATION source for its
+            // echo/noise processing (see startMic).
+            audioManager.setMode(AudioManager.MODE_NORMAL);
             audioManager.setSpeakerphoneOn(true);
         }
         startPlayer();
@@ -801,7 +814,7 @@ public final class GeminiLiveClient {
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBuf <= 0) minBuf = 9600;
         AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build();
         AudioFormat format = new AudioFormat.Builder()
@@ -811,6 +824,13 @@ public final class GeminiLiveClient {
                 .build();
         player = new AudioTrack(attrs, format, Math.max(minBuf, 19200),
                 AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+        // Full track volume; loudness beyond that comes from the
+        // soft-limited software gain in applyGain, not from asking
+        // the track for more than 1.0 (which it cannot give).
+        try {
+            player.setVolume(1.0f);
+        } catch (Exception ignored) {
+        }
         player.play();
         playThread = new Thread(new Runnable() {
             @Override
@@ -826,8 +846,9 @@ public final class GeminiLiveClient {
                     AudioTrack track = player;
                     if (track == null) break;
                     postMouth(rmsLevel(chunk));
+                    byte[] loud = applyGain(chunk);
                     try {
-                        track.write(chunk, 0, chunk.length);
+                        track.write(loud, 0, loud.length);
                     } catch (Exception e) {
                         break;
                     }
@@ -857,6 +878,37 @@ public final class GeminiLiveClient {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /**
+     * Returns a gained copy of a PCM16 little-endian chunk:
+     * PLAYBACK_GAIN up to a 0.75-full-scale knee, then a soft
+     * limiter compresses the rest 4:1 and hard-clamps at full
+     * scale, so loud peaks get louder without harsh clipping.
+     * The input chunk is never modified (mouth level uses it raw).
+     */
+    static byte[] applyGain(byte[] pcm) {
+        if (pcm == null || pcm.length < 2) return pcm;
+        byte[] out = new byte[pcm.length];
+        final float knee = 24576f; // 0.75 * 32768
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            int sample = (pcm[i] & 0xFF) | (pcm[i + 1] << 8);
+            float gained = sample * PLAYBACK_GAIN;
+            float abs = Math.abs(gained);
+            if (abs > knee) {
+                abs = knee + (abs - knee) * 0.25f;
+                gained = gained < 0 ? -abs : abs;
+            }
+            int v = Math.round(gained);
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            out[i] = (byte) (v & 0xFF);
+            out[i + 1] = (byte) ((v >> 8) & 0xFF);
+        }
+        if ((pcm.length & 1) == 1) {
+            out[pcm.length - 1] = pcm[pcm.length - 1];
+        }
+        return out;
     }
 
     /** RMS loudness of a PCM16 chunk, scaled to 0..1 for the mouth. */

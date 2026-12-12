@@ -8,11 +8,13 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -69,6 +71,14 @@ public class ChatListActivity extends Activity {
 
         LinearLayout root = Ui.column(this);
 
+        // v0.11.1: Jarvis logo strip at the very top, full width,
+        // logo centred in the top-10% strip, waves full width -
+        // same placement contract as Talk/Play/Live/Chat.
+        avatar = new JarvisLogoView(this);
+        root.addView(avatar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
+
         LinearLayout bar = Ui.topBar(this, "Chats");
         TextView newBtn = new TextView(this);
         newBtn.setText("+ New");
@@ -86,25 +96,16 @@ public class ChatListActivity extends Activity {
         bar.addView(newBtn, Ui.wrapWrap());
         root.addView(bar, Ui.matchWrap());
 
-        // 3D avatar header (v0.10.0): the buddy greets you here too;
-        // his look is edited by asking in a chat or in Talk Live.
-        LinearLayout avatarStrip = new LinearLayout(this);
-        avatarStrip.setOrientation(LinearLayout.HORIZONTAL);
-        avatarStrip.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        avatarStrip.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
-                Ui.dp(this, 10), Ui.dp(this, 2));
-        avatar = new JarvisLogoView(this);
-        avatarStrip.addView(avatar, new LinearLayout.LayoutParams(
-                0, JarvisLogoView.stripHeightPx(this), 1f));
+        // Greeting below the header (the logo strip above is its
+        // own full-width row, so nothing overlaps it).
         greetingView = new TextView(this);
         greetingView.setTextSize(15f);
         greetingView.setTypeface(Typeface.DEFAULT_BOLD);
         greetingView.setTextColor(Ui.INK);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        gLp.leftMargin = Ui.dp(this, 8);
-        avatarStrip.addView(greetingView, gLp);
-        root.addView(avatarStrip, Ui.matchWrap());
+        greetingView.setGravity(Gravity.CENTER);
+        greetingView.setPadding(Ui.dp(this, 16), Ui.dp(this, 8),
+                Ui.dp(this, 16), Ui.dp(this, 2));
+        root.addView(greetingView, Ui.matchWrap());
 
         // search field
         searchBox = Ui.searchBox(this);
@@ -134,14 +135,23 @@ public class ChatListActivity extends Activity {
         listView.setDivider(null);
         listView.setDividerHeight(0);
         listView.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        root.addView(listView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
         TextView emptyView = Ui.empty(this,
                 "No chats yet.\nTap + New to start chatting with "
                         + Prefs.getBuddyName(this) + "!");
-        root.addView(emptyView, Ui.matchWrap());
+        emptyView.setGravity(Gravity.CENTER);
         listView.setEmptyView(emptyView);
+        // v0.11.1: list + empty view share one weighted frame, so
+        // the empty state centres in the remaining space instead of
+        // collapsing it (see ChatActivity).
+        FrameLayout listFrame = new FrameLayout(this);
+        listFrame.addView(listView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        listFrame.addView(emptyView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(listFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
 

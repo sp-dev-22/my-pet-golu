@@ -1,8 +1,33 @@
 # Golu Study Buddy
 
-**Version 0.11.0** — Jarvis logo, Talk / Live / Play, voice notes,
-scheduled messages with notification reply, auto backup and system
-alerts.
+**Version 0.11.1** — phone-test fixes for the Jarvis logo release:
+two-line chat header, bottom-pinned composer, louder Live voice,
+note-icon voice notes, Library-quiz Play, Schedules on Home.
+
+New in 0.11.1: **Chat header** is two lines — chat title only on
+line 1 (single line, ellipsised when long, no word-wrap fragments),
+model / skill / API chips on line 2. **Empty-state fix:** the
+message composer (and Talk/Play mic, Live controls) always stays
+pinned to the bottom; empty-state text centres in the remaining
+space. **Logo placement:** the Jarvis logo strip is at the very
+top, full width, centred in the top-10% strip on Chat, Chats,
+Talk, Live and Play, with the header below it — no overlap.
+**Voice notes:** a code-drawn note icon on each voice-note widget
+toggles show/hide text; long-press now opens a menu (copy,
+delete, and the other message actions in Chats) instead of
+revealing text. **Live volume:** playback routes as media/speech
+to the loudspeaker at full track volume with ~1.8x soft-limited
+gain (no harsh clipping), instead of the quiet voice-call route.
+**Play:** no default quiz — Play asks you to choose a premade quiz
+from the Library and runs that quiz offline by voice (tap
+fallback, score); with no Library quiz it shows an empty state
+guiding you to the Library. The old SRS/built-in default quiz is
+gone. **Settings:** the Reminder section and scheduled-message
+management are removed; **Schedules** is a separate Home button
+opening its own screen to list, view and cancel scheduled
+messages (creation via Chats/Talk/Live, notifications and Direct
+Notification Reply unchanged). Existing chats, library, files,
+skills, memory, API keys, schedules and backup format are kept.
 
 New in 0.11.0: the **3D avatar is removed** and replaced by a
 **Jarvis-style animated logo** (rotating rings / glowing orb) sitting
@@ -15,17 +40,18 @@ Minimal Dot — colour presets + custom #RRGGBB, day/night auto/day/
 night) and by asking in Chats/Talk/Live ("logo ka colour neela kar
 do", "animation band karo"). **Three modes:** **Talk** — voice-to-
 voice only (normal Gemini API + speech recognition/TTS), shown as
-voice-note widgets, text hidden until long-press; **Live** — Gemini
-Live realtime conversation with auto task triggers (delegate tasks,
-safe settings changes, reminders, scheduled messages); **Play** —
-offline voice quiz from your SRS review cards plus a built-in
-question bank, tap-options fallback, score at the end. A strict mic
+voice-note widgets, text hidden behind the note icon; **Live** —
+Gemini Live realtime conversation with auto task triggers
+(delegate tasks, safe settings changes, reminders, scheduled
+messages); **Play** — offline voice quiz on a premade quiz you
+choose from the Library (0.11.1), tap-options fallback, score at
+the end. A strict mic
 state machine (Idle → Listening → Processing → Speaking, mic fully
 off while Golu speaks) fixes the old mic on/off-by-itself problem —
 phone test pending. **Voice notes in Chats:** record and send, the
 audio goes to Gemini; Golu's replies can be voice-note widgets too
-(no audio file — play reads the hidden text via TTS, long-press
-reveals/copies it). **Scheduled messages:** "5 baje yaad dilana RRB
+(no audio file — play reads the hidden text via TTS; the note
+icon shows/hides the text, long-press opens the message menu). **Scheduled messages:** "5 baje yaad dilana RRB
 form" — at that time the message lands in chat with a notification
 you can **reply to directly**; Golu saves your answer to memory and
 acknowledges by follow-up notification (experimental). Notifications
@@ -55,7 +81,7 @@ learning web apps and games.
 
 - **Home** — the Jarvis logo at the very top, navigation below
   (Chats, Talk, Live, Play, Library, Files, Skills, Memory, Review,
-  Reminders, Settings).
+  Reminders, Schedules, Settings).
 - **Chats (AI agent)** — multiple chats with Gemini, the Jarvis logo
   at the very top. Each chat has its own model, API key and one or
   more skills (system prompts, combined when calling Gemini). Attach up
@@ -65,8 +91,15 @@ learning web apps and games.
   button; turn "Voice reply" on and answers arrive as voice notes. Long-press a message to copy, edit, regenerate, save to the
   Library, delete, or select several pairs to delete at once.
 - **Talk** — voice-to-voice only: tap the mic, speak, Golu answers
-  aloud; the conversation shows as voice-note widgets (long-press to
-  see/copy the text).
+  aloud; the conversation shows as voice-note widgets (note icon
+  shows/hides the text, long-press for copy/delete).
+- **Play** — choose a premade quiz from the Library, then answer by
+  voice or tap, fully offline, with score at the end. No default
+  quiz: with no Library quiz, Play guides you to the Library.
+- **Schedules** — every pending scheduled message: view it in full
+  or cancel it. New schedules are made by asking in Chats, Talk or
+  Live; at the set time the message lands in chat with a
+  notification you can reply to directly.
 - **Live** — one live voice conversation with the buddy over the
   Gemini Live API (`gemini-3.8-live`). Tap Start and talk naturally;
   you can interrupt him mid-sentence. The logo reacts to the real
@@ -109,9 +142,10 @@ learning web apps and games.
   works straight away.
 - **Settings** — Gemini API keys, three model slots (agent, delegate
   for Talk Live tasks, helper) from your saved model list, appearance
-  (night mode, accent colour), web-app result sharing, reminders,
-  backup & restore, data wipe. There is no buddy/avatar section: the
-  avatar is edited by asking.
+  (night mode, accent colour), web-app result sharing, Jarvis logo
+  controls, auto backup, system alerts, backup & restore, data
+  wipe. Reminders and Schedules live on Home, not in Settings.
+  There is no buddy/avatar section: the logo is edited by asking.
 
 ## Data & privacy
 

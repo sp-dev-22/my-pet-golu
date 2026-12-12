@@ -195,6 +195,7 @@ public class MainActivity extends Activity {
         LinearLayout row4 = new LinearLayout(this);
         row4.setOrientation(LinearLayout.HORIZONTAL);
         row4.addView(navButton("Reminders", RemindersActivity.class));
+        row4.addView(navButton("Schedules", SchedulesActivity.class));
         row4.addView(navButton("Settings", SettingsActivity.class));
         panel.addView(row4);
 

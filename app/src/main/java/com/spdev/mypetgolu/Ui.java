@@ -8,6 +8,7 @@ import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -237,7 +238,13 @@ public final class Ui {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView t = new TextView(a);
+        t.setTag("topbar_title");
         t.setText(title);
+        // v0.11.1: a header title is ONE line, ellipsised - never
+        // word-wrapped into fragments like "Test/ing/Only".
+        t.setSingleLine(true);
+        t.setMaxLines(1);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         t.setTextSize(18f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(INK);

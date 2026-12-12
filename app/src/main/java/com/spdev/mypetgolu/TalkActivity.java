@@ -2,9 +2,11 @@ package com.spdev.mypetgolu;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -37,7 +39,8 @@ import java.util.Locale;
  *
  * The conversation is shown as voice-note widgets only - play button,
  * waveform bars and an estimated duration. The text itself is NOT
- * shown by default; long-press a note to reveal and copy its text.
+ * shown by default; the code-drawn note icon on a widget toggles
+ * its text (v0.11.1), and long-press opens a menu (copy / delete).
  * Tapping play re-speaks the note through TTS.
  *
  * The Jarvis logo strip sits at the very top, full width, and mirrors
@@ -164,6 +167,10 @@ public class TalkActivity extends Activity {
 
         // Voice notes.
         notesScroll = new ScrollView(this);
+        // v0.11.1: fillViewport lets the empty-state text centre in
+        // the remaining space; the mic row below stays pinned to
+        // the bottom whether or not there are notes.
+        notesScroll.setFillViewport(true);
         notesBox = new LinearLayout(this);
         notesBox.setOrientation(LinearLayout.VERTICAL);
         notesBox.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
@@ -182,7 +189,7 @@ public class TalkActivity extends Activity {
         root.addView(statusView, Ui.matchWrap());
 
         TextView hint = new TextView(this);
-        hint.setText("Voice note par long-press = text dekho / copy karo");
+        hint.setText("Note icon = text dekho/chhupao  •  Long-press = copy / delete");
         hint.setTextSize(11f);
         hint.setTextColor(Ui.MUTED);
         hint.setGravity(Gravity.CENTER);
@@ -227,26 +234,31 @@ public class TalkActivity extends Activity {
         }
         int from = Math.max(0, voice.size() - SHOWN_NOTES);
         if (voice.isEmpty()) {
-            notesBox.addView(Ui.empty(this,
+            TextView empty = Ui.empty(this,
                     "Mic dabao aur " + buddyName() + " se baat karo.\n"
                             + "Try: \"Photosynthesis samjhao\", "
                             + "\"Logo neela kar do\", "
-                            + "\"5 baje yaad dilana revision karna hai\""),
-                    Ui.matchWrap());
+                            + "\"5 baje yaad dilana revision karna hai\"");
+            empty.setGravity(Gravity.CENTER);
+            notesBox.addView(empty, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             return;
         }
         for (int i = from; i < voice.size(); i++) {
             AppDb.Msg m = voice.get(i);
-            addNoteWidget(m.text, AppDb.ROLE_USER.equals(m.role), false);
+            addNoteWidget(m.text, AppDb.ROLE_USER.equals(m.role), false, m.id);
         }
         scrollToBottom();
     }
 
     /**
-     * One voice-note widget: play button + waveform bars + duration.
-     * No text until long-press reveals (and copies) it.
+     * One voice-note widget: play button + waveform bars + duration
+     * + note icon. Text stays hidden until the note icon toggles it
+     * (v0.11.1); long-press opens the copy/delete menu instead.
+     * msgId is the saved message id (for delete), or -1 if unsaved.
      */
-    private void addNoteWidget(final String text, boolean fromUser, boolean scroll) {
+    private void addNoteWidget(final String text, final boolean fromUser,
+                               boolean scroll, final long msgId) {
         if (notesBox.getChildCount() == 1
                 && noteWidgets.isEmpty()) {
             notesBox.removeAllViews(); // drop the "empty" placeholder
@@ -300,8 +312,6 @@ public class TalkActivity extends Activity {
         duration.setPadding(Ui.dp(this, 8), 0, 0, 0);
         line.addView(duration, Ui.wrapWrap());
 
-        bubble.addView(line, Ui.wrapWrap());
-
         final TextView revealed = new TextView(this);
         revealed.setText(safeText);
         revealed.setTextSize(14f);
@@ -309,18 +319,41 @@ public class TalkActivity extends Activity {
         revealed.setPadding(Ui.dp(this, 4), Ui.dp(this, 8),
                 Ui.dp(this, 4), Ui.dp(this, 2));
         revealed.setVisibility(View.GONE);
+
+        // Code-drawn note icon: tap toggles the hidden text.
+        final NoteIconView noteIcon = new NoteIconView(this,
+                fromUser ? Color.WHITE : Ui.ACCENT_DARK);
+        noteIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean show = revealed.getVisibility() != View.VISIBLE;
+                revealed.setVisibility(show ? View.VISIBLE : View.GONE);
+                noteIcon.setTextShown(show);
+            }
+        });
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 36));
+        iconLp.leftMargin = Ui.dp(this, 4);
+        line.addView(noteIcon, iconLp);
+
+        bubble.addView(line, Ui.wrapWrap());
         bubble.addView(revealed, new LinearLayout.LayoutParams(
                 Ui.dp(this, 230), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        bubble.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                revealed.setVisibility(View.VISIBLE);
-                copyToClipboard(safeText);
-                Ui.toast(TalkActivity.this, "Text copy ho gaya");
-                return true;
-            }
-        });
+        // Long-press = menu (copy / delete), never text reveal.
+        // Set on the clickable children too, or they would swallow
+        // the gesture before it reaches the bubble.
+        View.OnLongClickListener menuLongPress =
+                new View.OnLongClickListener() {
+                    @Override
+                    public boolean onLongClick(View v) {
+                        showNoteMenu(safeText, msgId);
+                        return true;
+                    }
+                };
+        bubble.setOnLongClickListener(menuLongPress);
+        playBtn.setOnLongClickListener(menuLongPress);
+        noteIcon.setOnLongClickListener(menuLongPress);
 
         row.addView(bubble, Ui.wrapWrap());
         notesBox.addView(row, rowLp);
@@ -389,6 +422,41 @@ public class TalkActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /** Long-press menu for a voice note: copy, and delete when saved. */
+    private void showNoteMenu(final String text, final long msgId) {
+        final String[] items = msgId > 0
+                ? new String[]{"Copy text", "Delete voice note"}
+                : new String[]{"Copy text"};
+        new AlertDialog.Builder(this)
+                .setTitle("Voice note")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if ("Copy text".equals(items[which])) {
+                            copyToClipboard(text);
+                            Ui.toast(TalkActivity.this, "Text copy ho gaya");
+                        } else if ("Delete voice note".equals(items[which])) {
+                            Ui.confirm(TalkActivity.this,
+                                    "Delete voice note?",
+                                    "Ye voice note delete ho jayega.",
+                                    new Ui.ConfirmCallback() {
+                                        @Override
+                                        public void onYes() {
+                                            if (engine != null) {
+                                                engine.stopSpeaking();
+                                            }
+                                            db.deleteMessage(msgId);
+                                            loadNotes();
+                                            Ui.toast(TalkActivity.this,
+                                                    "Voice note deleted");
+                                        }
+                                    });
+                        }
+                    }
+                })
+                .show();
     }
 
     // ------------------------------------------------------------- mic flow
@@ -472,10 +540,11 @@ public class TalkActivity extends Activity {
     private void replyByVoice(String text) {
         String clean = text == null ? "" : text.trim();
         if (clean.isEmpty()) clean = "Theek hai.";
+        long msgId = -1;
         if (chatId > 0) {
-            db.addMessage(chatId, AppDb.ROLE_AI, clean, "voice_ai");
+            msgId = db.addMessage(chatId, AppDb.ROLE_AI, clean, "voice_ai");
         }
-        addNoteWidget(clean, false, true);
+        addNoteWidget(clean, false, true, msgId);
         int token = noteWidgets.isEmpty()
                 ? 0 : noteWidgets.get(noteWidgets.size() - 1).token;
         if (!paused && !destroyed) speakNote(token, clean);
@@ -493,11 +562,12 @@ public class TalkActivity extends Activity {
         final List<AppDb.Msg> history = chatId > 0
                 ? db.lastMessages(chatId, HISTORY_TURNS)
                 : new ArrayList<AppDb.Msg>();
+        long msgId = -1;
         if (chatId > 0) {
-            db.addMessage(chatId, AppDb.ROLE_USER, text, "voice_user");
+            msgId = db.addMessage(chatId, AppDb.ROLE_USER, text, "voice_user");
         }
         Stats.recordStudyDay(this);
-        addNoteWidget(text, true, true);
+        addNoteWidget(text, true, true, msgId);
 
         // 1) Logo command: apply instantly, confirm by voice, no API.
         try {

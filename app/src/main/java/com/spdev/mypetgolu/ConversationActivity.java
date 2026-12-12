@@ -110,9 +110,19 @@ public class ConversationActivity extends Activity {
 
     private View buildUi() {
         LinearLayout root = Ui.column(this);
+
+        // v0.11.1: Jarvis logo strip at the very top, full width
+        // (no side padding, so the waves really span the screen),
+        // logo centred in the top-10% strip. Header, name and
+        // status all sit below it - nothing overlaps the logo.
+        avatar = new JarvisLogoView(this);
+        root.addView(avatar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
+
         root.addView(Ui.topBar(this, "Live"), Ui.matchWrap());
 
-        // avatar stage: name + big 3D avatar + status
+        // name + status stage below the header
         LinearLayout stage = new LinearLayout(this);
         stage.setOrientation(LinearLayout.VERTICAL);
         stage.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -124,13 +134,9 @@ public class ConversationActivity extends Activity {
         nameView.setTypeface(Typeface.DEFAULT_BOLD);
         nameView.setTextColor(Ui.INK);
         nameView.setGravity(Gravity.CENTER);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         stage.addView(nameView, Ui.matchWrap());
-
-        avatar = new JarvisLogoView(this);
-        LinearLayout.LayoutParams avatarLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                JarvisLogoView.stripHeightPx(this));
-        stage.addView(avatar, avatarLp);
 
         statusView = new TextView(this);
         statusView.setTextSize(14f);

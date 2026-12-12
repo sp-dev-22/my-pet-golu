@@ -23,8 +23,9 @@ import java.util.Locale;
 
 /**
  * Settings: API keys, models, appearance, web app result sharing,
- * reminders (opens the Reminders screen), backup & restore and data
- * wipe. All rows rebuild on resume.
+ * backup & restore and data wipe. All rows rebuild on resume.
+ * Reminders and scheduled messages are NOT here (v0.11.1): they
+ * have their own Home buttons (Reminders / Schedules).
  *
  * v0.11.0: Jarvis logo controls, auto backup and system alerts live
  * here; the logo can ALSO be edited by asking in Chats/Talk/Live.
@@ -369,27 +370,6 @@ public class SettingsActivity extends Activity {
                 + "every result; \"Always share\" and \"Never share\" remember it. "
                 + "Your result is always saved to the Library either way."));
 
-        // -------------------------------------------------------------- reminders
-        // The daily study reminder and all custom reminders live on the
-        // Reminders screen now (v0.9.4) - this row just opens it.
-        body.addView(Ui.section(this, "Reminders"));
-        body.addView(row("Reminders", Prefs.isReminderOn(this)
-                ? "Daily " + String.format(Locale.US, "%02d:%02d",
-                        Prefs.getReminderHour(this), Prefs.getReminderMinute(this))
-                        + "  •  " + Prefs.getCustomReminders(this).size() + " set"
-                : Prefs.getCustomReminders(this).size() + " set",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startActivity(new Intent(SettingsActivity.this,
-                                RemindersActivity.class));
-                    }
-                }));
-        body.addView(note("Daily study reminder and the reminders "
-                + Prefs.getBuddyName(this)
-                + " sets for you, with exact-alarm status, edit, delete and "
-                + "on/off for each."));
-
         // -------------------------------------------------------- backup & restore
         body.addView(Ui.section(this, "Backup & Restore"));
         TextView backupBtn = Ui.button(this, "Backup", Ui.BLUE);
@@ -486,35 +466,6 @@ public class SettingsActivity extends Activity {
                 + "notifies once per version. Offline = silent, no error. "
                 + "Installed version: " + SystemAlerts.currentVersion(this)));
 
-        // ------------------------------------------------------ scheduled messages
-        body.addView(Ui.section(this, "Scheduled Messages"));
-        java.util.List<ScheduleStore.Item> scheduled = ScheduleStore.list(this);
-        if (scheduled.isEmpty()) {
-            body.addView(note("None scheduled. Chat me bolo: \"5 baje yaad "
-                    + "dilana RRB form bharna hai\" - us samay message chat me "
-                    + "aayega aur notification se seedha reply bhi de sakte ho."));
-        } else {
-            for (final ScheduleStore.Item item : scheduled) {
-                String when = new SimpleDateFormat("dd MMM, HH:mm", Locale.US)
-                        .format(new Date(item.trigger));
-                body.addView(row(item.text, when + "  (tap: cancel)",
-                        new View.OnClickListener() {
-                            @Override public void onClick(View v) {
-                                Ui.confirm(SettingsActivity.this,
-                                        "Cancel scheduled message?",
-                                        item.text,
-                                        new Ui.ConfirmCallback() {
-                                            @Override public void onYes() {
-                                                ScheduleStore.cancel(
-                                                        SettingsActivity.this, item.id);
-                                                refresh();
-                                            }
-                                        });
-                            }
-                        }));
-            }
-        }
-
         // ------------------------------------------------------------------ data
         body.addView(Ui.section(this, "Data"));
         TextView clearBtn = Ui.button(this, "Clear all data", Ui.RED);
@@ -548,15 +499,19 @@ public class SettingsActivity extends Activity {
 
         // ----------------------------------------------------------------- about
         body.addView(Ui.section(this, "About"));
-        body.addView(note("Golu Study Buddy 0.11.0 - your study buddy.\n\n"
-                + "What's new: the 3D avatar is gone - a Jarvis-style animated "
-                + "logo now sits at the very top (colour, style, animation, "
-                + "day/night controls, or just ask in chat). Three modes: Talk "
-                + "(voice-to-voice voice notes), Live (Gemini Live + auto "
-                + "tasks) and Play (offline voice quiz). Voice notes in Chats "
-                + "both ways, scheduled messages with notification reply, "
-                + "daily auto backup to your folder, and system alerts with "
-                + "GitHub update check. Backup now includes review cards too.\n\n"
+        body.addView(note("Golu Study Buddy 0.11.1 - your study buddy.\n\n"
+                + "What's new: phone-test fixes. Chat header is two lines "
+                + "(title, then model/skill/API chips) and long titles "
+                + "ellipsise instead of wrapping. Empty chats keep the "
+                + "message box pinned to the bottom. The Jarvis logo "
+                + "strip is at the very top on Chat, Talk, Live and Play, "
+                + "full width, never under the header. Voice notes get a "
+                + "note icon to show/hide text; long-press opens copy/"
+                + "delete. Live voice is much louder (media/speaker "
+                + "routing + soft gain). Play has no default quiz - pick "
+                + "a premade quiz from the Library. Reminders and "
+                + "scheduled messages moved out of Settings: Schedules "
+                + "has its own Home button.\n\n"
                 + "Chats, library, files and memory stay on your device; only "
                 + "your messages, attached files and live voice go to Gemini."));
     }

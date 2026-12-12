@@ -120,6 +120,13 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".SchedulesActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+            android:exported="false"
+            android:label="Schedules"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".ReviewActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
             android:exported="false"

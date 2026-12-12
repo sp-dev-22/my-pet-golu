@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -45,6 +46,10 @@ import java.util.List;
  * catches common edits instantly, and the model's [AVATAR: {...}]
  * marker (see LogoConfig.markerInstruction) covers the rest. The
  * marker is stripped before the reply is displayed or saved.
+ *
+ * Voice notes (v0.11.1): the code-drawn note icon on a voice-note
+ * widget toggles its hidden text; long-press opens the message
+ * menu (copy, edit, delete, ...) - it no longer reveals text.
  */
 public class ChatActivity extends Activity {
 
@@ -59,6 +64,7 @@ public class ChatActivity extends Activity {
     private List<AppDb.Msg> msgs;
     private ListView listView;
     private MsgAdapter adapter;
+    private TextView chatTitleView;
     private TextView modelBtn;
     private TextView skillBtn;
     private TextView apiBtn;
@@ -99,6 +105,8 @@ public class ChatActivity extends Activity {
     private VoiceEngine ttsEngine;
     private MediaPlayer notePlayer;
     private long playingMsgId = -1;
+    /** Voice-note ids whose text the note icon has revealed (v0.11.1). */
+    private final java.util.Set<Long> expandedVoiceText = new java.util.HashSet<>();
 
     private final List<UserDb.UserFile> attachedFiles = new ArrayList<>();
     private final List<AiDb.Item> attachedItems = new ArrayList<>();
@@ -122,8 +130,30 @@ public class ChatActivity extends Activity {
 
         LinearLayout root = Ui.column(this);
 
-        // top bar: title + model + skill + API buttons
+        // v0.11.1 Jarvis logo strip FIRST: very top of the screen, up
+        // to 10% of screen height, logo exactly centered, waves use
+        // the full width. The header below it can never overlap it.
+        avatar = new JarvisLogoView(this);
+        root.addView(avatar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                JarvisLogoView.stripHeightPx(this)));
+        avatarNameView = new TextView(this);
+        avatarNameView.setVisibility(View.GONE);
+
+        // Header, two separate lines (v0.11.1):
+        // line 1 = chat name/title only, one line, ellipsised when
+        // long (Ui.topBar) - never squeezed by the chips into
+        // word-wrap fragments like "Test/ing/Only";
+        // line 2 = the AI config chips (model, skill, API).
         LinearLayout bar = Ui.topBar(this, chat.title);
+        chatTitleView = (TextView) bar.findViewWithTag("topbar_title");
+        root.addView(bar, Ui.matchWrap());
+
+        LinearLayout chipBar = new LinearLayout(this);
+        chipBar.setOrientation(LinearLayout.HORIZONTAL);
+        chipBar.setGravity(Gravity.CENTER_VERTICAL);
+        chipBar.setBackgroundColor(Ui.PANEL);
+        chipBar.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 8));
         modelBtn = smallChip();
         modelBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -131,7 +161,7 @@ public class ChatActivity extends Activity {
                 pickModel();
             }
         });
-        bar.addView(modelBtn, Ui.wrapWrap());
+        chipBar.addView(modelBtn, chipLp());
         skillBtn = smallChip();
         skillBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -139,7 +169,7 @@ public class ChatActivity extends Activity {
                 pickSkill();
             }
         });
-        bar.addView(skillBtn, Ui.wrapWrap());
+        chipBar.addView(skillBtn, chipLp());
         apiBtn = smallChip();
         apiBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -147,17 +177,8 @@ public class ChatActivity extends Activity {
                 pickApi();
             }
         });
-        bar.addView(apiBtn, Ui.wrapWrap());
-        root.addView(bar, Ui.matchWrap());
-
-        // v0.11.0 Jarvis logo strip: very top, up to 10% of screen
-        // height, logo exactly centered, waves use the full width.
-        avatar = new JarvisLogoView(this);
-        root.addView(avatar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                JarvisLogoView.stripHeightPx(this)));
-        avatarNameView = new TextView(this);
-        avatarNameView.setVisibility(View.GONE);
+        chipBar.addView(apiBtn, chipLp());
+        root.addView(chipBar, Ui.matchWrap());
 
         // thinking status
         statusView = new TextView(this);
@@ -178,10 +199,23 @@ public class ChatActivity extends Activity {
         TextView listEmpty = Ui.empty(this,
                 "No messages yet\nAsk " + Prefs.getBuddyName(this)
                         + " anything to start this chat");
+        listEmpty.setGravity(Gravity.CENTER);
         listView.setEmptyView(listEmpty);
-        root.addView(listView, new LinearLayout.LayoutParams(
+        // v0.11.1 empty-state fix: the list and its empty view share
+        // ONE weighted frame. ListView hides itself when empty, so a
+        // wrap-content empty view used to collapse the weighted space
+        // and the composer floated up to the centre. Now the frame
+        // always takes the remaining height, the empty text centres
+        // inside it, and the composer stays pinned to the bottom.
+        FrameLayout listFrame = new FrameLayout(this);
+        listFrame.addView(listView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        listFrame.addView(listEmpty, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(listFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(listEmpty, Ui.matchWrap());
 
         // attachment chip (tap to clear)
         attachChip = new TextView(this);
@@ -401,14 +435,21 @@ public class ChatActivity extends Activity {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(Ui.ACCENT_DARK);
         tv.setSingleLine(true);
+        tv.setMaxLines(1);
         tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setMaxWidth(Ui.dp(this, 110));
+        tv.setGravity(Gravity.CENTER);
         tv.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         tv.setBackground(Ui.pill(this, Ui.CHIP_BG, Ui.LINE, 12));
-        LinearLayout.LayoutParams lp = Ui.wrapWrap();
-        lp.leftMargin = Ui.dp(this, 4);
-        tv.setLayoutParams(lp);
         return tv;
+    }
+
+    /** Equal share of the header chip row, so chips ellipsise, not wrap. */
+    private LinearLayout.LayoutParams chipLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = Ui.dp(this, 3);
+        lp.rightMargin = Ui.dp(this, 3);
+        return lp;
     }
 
     /** The chat's skills (empty = Golu Tutor). */
@@ -431,6 +472,7 @@ public class ChatActivity extends Activity {
     }
 
     private void refreshHeader() {
+        if (chatTitleView != null) chatTitleView.setText(chat.title);
         modelBtn.setText(chat.model == null ? Prefs.getAgentModel(this) : chat.model);
         skillBtn.setText(currentSkillLabel());
         apiBtn.setText(currentApiLabel());
@@ -1488,34 +1530,113 @@ public class ChatActivity extends Activity {
         }
 
         @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            AppDb.Msg msg = msgs.get(position);
+        public View getView(final int position, View convertView, ViewGroup parent) {
+            final AppDb.Msg msg = msgs.get(position);
             boolean mine = AppDb.ROLE_USER.equals(msg.role);
             boolean selected = selectionMode
                     && selectedPairs.contains(AppDb.pairKey(msgs, position));
+            final boolean isVoice = msg.kind != null
+                    && msg.kind.startsWith("voice_");
 
             LinearLayout row = new LinearLayout(ChatActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(mine ? Gravity.RIGHT : Gravity.LEFT);
             row.setPadding(0, Ui.dp(ChatActivity.this, 3), 0, Ui.dp(ChatActivity.this, 3));
 
-            TextView bubble = new TextView(ChatActivity.this);
-            final boolean isVoice = msg.kind != null
-                    && msg.kind.startsWith("voice_");
-            String shown = msg.text;
-            if (isVoice) {
+            int bubbleBg = selected ? Ui.BUBBLE_SELECTED
+                    : (mine ? Ui.BUBBLE_USER : Ui.BUBBLE_AI);
+
+            if (isVoice && !isWebAppMessage(msg) && !isReadMessage(msg)) {
+                // Voice-note widget (v0.11.1): play area + waveform +
+                // duration, then the code-drawn note icon which
+                // toggles the hidden text. Long-press opens the
+                // message menu - it no longer reveals text.
+                LinearLayout bubble = new LinearLayout(ChatActivity.this);
+                bubble.setOrientation(LinearLayout.VERTICAL);
+                bubble.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 9),
+                        Ui.dp(ChatActivity.this, 8), Ui.dp(ChatActivity.this, 9));
+                bubble.setBackground(Ui.pill(ChatActivity.this, bubbleBg, Ui.LINE, 14));
+
+                LinearLayout line = new LinearLayout(ChatActivity.this);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+
                 boolean playing = playingMsgId == msg.id;
-                shown = (playing ? "\u23F8 " : "\u25B6 ")
+                TextView playArea = new TextView(ChatActivity.this);
+                playArea.setText((selected ? "\u2611 " : selectionMode ? "\u2610 " : "")
+                        + (playing ? "\u23F8 " : "\u25B6 ")
                         + "\u2582\u2585\u2583\u2587\u2585\u2582\u2584\u2586\u2583\u2585 "
-                        + voiceDurationLabel(msg)
-                        + (mine ? "" : "  (long-press: text)");
-                bubble.setOnClickListener(new View.OnClickListener() {
+                        + voiceDurationLabel(msg));
+                playArea.setTextSize(15f);
+                playArea.setTextColor(Ui.INK);
+                playArea.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        playVoiceNote(msg);
+                        if (selectionMode) {
+                            togglePair(AppDb.pairKey(msgs, position));
+                        } else {
+                            playVoiceNote(msg);
+                        }
                     }
                 });
+                line.addView(playArea, Ui.wrapWrap());
+
+                final TextView revealed = new TextView(ChatActivity.this);
+                revealed.setText(msg.text == null ? "" : msg.text);
+                revealed.setTextSize(14f);
+                revealed.setTextColor(Ui.INK);
+                revealed.setPadding(Ui.dp(ChatActivity.this, 2), Ui.dp(ChatActivity.this, 8),
+                        Ui.dp(ChatActivity.this, 6), Ui.dp(ChatActivity.this, 2));
+                revealed.setMaxWidth((int) (getResources()
+                        .getDisplayMetrics().widthPixels * 0.78));
+                boolean shown = expandedVoiceText.contains(msg.id);
+                revealed.setVisibility(shown ? View.VISIBLE : View.GONE);
+
+                final NoteIconView noteIcon = new NoteIconView(
+                        ChatActivity.this, Ui.ACCENT_DARK);
+                noteIcon.setTextShown(shown);
+                noteIcon.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (expandedVoiceText.contains(msg.id)) {
+                            expandedVoiceText.remove(msg.id);
+                            revealed.setVisibility(View.GONE);
+                            noteIcon.setTextShown(false);
+                        } else {
+                            expandedVoiceText.add(msg.id);
+                            revealed.setVisibility(View.VISIBLE);
+                            noteIcon.setTextShown(true);
+                        }
+                    }
+                });
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                        Ui.dp(ChatActivity.this, 36), Ui.dp(ChatActivity.this, 36));
+                iconLp.leftMargin = Ui.dp(ChatActivity.this, 6);
+                line.addView(noteIcon, iconLp);
+
+                bubble.addView(line, Ui.wrapWrap());
+                bubble.addView(revealed, Ui.wrapWrap());
+                // Long-press anywhere on the widget (including its
+                // clickable play area / note icon, which would
+                // otherwise swallow the gesture) opens the menu.
+                View.OnLongClickListener menuLongPress =
+                        new View.OnLongClickListener() {
+                            @Override
+                            public boolean onLongClick(View v) {
+                                onMessageLongPress(msg);
+                                return true;
+                            }
+                        };
+                bubble.setOnLongClickListener(menuLongPress);
+                playArea.setOnLongClickListener(menuLongPress);
+                noteIcon.setOnLongClickListener(menuLongPress);
+
+                row.addView(bubble, Ui.wrapWrap());
+                return row;
             }
+
+            TextView bubble = new TextView(ChatActivity.this);
+            String shown = msg.text;
             if (isWebAppMessage(msg)) {
                 // never dump the raw HTML in the chat: a compact card instead
                 shown = "[Web app] " + WebAppUtil.extractTitle(msg.text, "Web app")
@@ -1529,9 +1650,7 @@ public class ChatActivity extends Activity {
             bubble.setTextColor(Ui.INK);
             bubble.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 9),
                     Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 9));
-            bubble.setBackground(Ui.pill(ChatActivity.this,
-                    selected ? Ui.BUBBLE_SELECTED : (mine ? Ui.BUBBLE_USER : Ui.BUBBLE_AI),
-                    Ui.LINE, 14));
+            bubble.setBackground(Ui.pill(ChatActivity.this, bubbleBg, Ui.LINE, 14));
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

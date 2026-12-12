@@ -2,9 +2,11 @@ package com.spdev.mypetgolu;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -15,32 +17,24 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Play: offline voice games. No internet, no API key, ever.
+ * Play: offline voice quiz. No internet, no API key, ever.
  *
- * First game: Offline Quiz. Questions come from the SRS Revision
- * Bank (due cards first, then all cards for practice); when the bank
- * is empty a built-in offline question bank (GK / science / maths,
- * Hindi-English mix) is used instead. The question and options are
- * read aloud by TTS, the student answers by voice (on-device
- * recognition preferred) or by tapping an option - the tap fallback
- * is always visible, so the game works even with no mic permission
- * and no voice pack. Spoken answers are matched by letter (A/B/C/D),
- * number (1-4, ek/do/teen/chaar, pehla/dusra/...), or fuzzy option
- * text. SRS cards are graded with AppDb.gradeSrs, so playing feeds
- * the same revision schedule as the Review screen.
- *
- * Structure for future games: a menu lists the games, each game is a
- * small screen rendered into the same body container, and quiz
- * content is just a List&lt;Question&gt;. Adding a game later means
- * one more menu card + one more render method, nothing else moves.
+ * There is NO default quiz (v0.11.1): the Play screen first asks
+ * the student to choose a premade quiz from the Library (quizzes
+ * saved there by the Quiz Maker skill in Chats, AiDb KIND_QUIZ).
+ * Only the chosen quiz runs - question and options read aloud by
+ * TTS, answer by voice (on-device recognition preferred) or by
+ * tapping an option; the tap fallback is always visible, so the
+ * game works even with no mic permission and no voice pack.
+ * Spoken answers are matched by letter (A/B/C/D), number (1-4,
+ * ek/do/teen/chaar, pehla/dusra/...), or fuzzy option text.
+ * When the Library has no quiz, Play shows a clear empty state
+ * guiding the student to the Library instead of inventing one.
  *
  * The Jarvis logo strip sits at the very top, full width, mirroring
  * the VoiceEngine state (speaking the question, listening for the
@@ -50,7 +44,6 @@ import java.util.Locale;
 public class PlayActivity extends Activity {
 
     private static final int REQ_MIC = 4301;
-    private static final int QUIZ_LENGTH = 10;
 
     // Quiz phases. The phase (not the engine state) decides what a
     // tap or a voice result means, and what onResume must restore.
@@ -60,13 +53,12 @@ public class PlayActivity extends Activity {
     private static final int PHASE_SPEAKING_FEEDBACK = 3;
     private static final int PHASE_END = 4;
 
-    /** One quiz question, whatever its source. srsId &lt;= 0 = built-in. */
+    /** One question of the chosen Library quiz. */
     static class Question {
         String topic;
         String question;
         String[] options;
         int correctIndex;
-        long srsId = -1;
         String explanation;
 
         Question(String topic, String question, String[] options,
@@ -78,7 +70,7 @@ public class PlayActivity extends Activity {
         }
     }
 
-    private AppDb db;
+    private AiDb aiDb;
     private VoiceEngine engine;
     private JarvisLogoView logo;
     private LinearLayout body;
@@ -94,6 +86,9 @@ public class PlayActivity extends Activity {
 
     private List<Question> questions = new ArrayList<>();
     private String quizSource = "";
+    /** The Library quiz the student explicitly picked; -1 = none yet. */
+    private long selectedQuizId = -1;
+    private String selectedQuizTitle = "";
     private int pos = 0;
     private int score = 0;
     private int streak = 0;
@@ -109,7 +104,7 @@ public class PlayActivity extends Activity {
         Ui.applyTheme(this);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        db = new AppDb(this);
+        aiDb = new AiDb(this);
         engine = new VoiceEngine(this, engineListener);
         engine.setPreferOffline(true); // offline game: on-device STT
         setContentView(buildUi());
@@ -126,6 +121,12 @@ public class PlayActivity extends Activity {
             logo.onResume();
         }
         if (!wasPaused || destroyed) return;
+        if (phase == PHASE_MENU) {
+            // Back from the Library (or anywhere): a quiz may have
+            // been added meanwhile, so rebuild the picker.
+            renderMenu();
+            return;
+        }
         // Restore the interrupted turn instead of wedging: re-ask a
         // question that was being spoken, move on from feedback that
         // was cut off, otherwise just refresh the controls.
@@ -183,6 +184,9 @@ public class PlayActivity extends Activity {
         root.addView(Ui.topBar(this, "Play"), Ui.matchWrap());
 
         ScrollView scroll = new ScrollView(this);
+        // Empty/menu content centres in the remaining space; the
+        // status + mic row below stay pinned to the bottom.
+        scroll.setFillViewport(true);
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Ui.dp(this, 14), Ui.dp(this, 8),
@@ -228,6 +232,11 @@ public class PlayActivity extends Activity {
 
     // ------------------------------------------------------------------ menu
 
+    /**
+     * Play home = quiz picker. No quiz ever starts by itself: the
+     * student taps a premade Library quiz, or is guided to the
+     * Library when there is none.
+     */
     private void renderMenu() {
         phase = PHASE_MENU;
         turnSeq++;
@@ -235,78 +244,120 @@ public class PlayActivity extends Activity {
         optionBtns.clear();
         scoreView = null;
 
-        body.addView(Ui.section(this, "Offline Games"), Ui.matchWrap());
+        body.addView(Ui.section(this, "Choose a quiz from Library"),
+                Ui.matchWrap());
 
-        int due = 0;
-        int total = 0;
+        TextView prompt = new TextView(this);
+        prompt.setText("Play me koi default quiz nahi hai. Library me "
+                + "saved apna premade quiz chuno - wahi quiz awaaz se "
+                + "kheloge, bina internet ke.");
+        prompt.setTextSize(13f);
+        prompt.setTextColor(Ui.MUTED);
+        prompt.setPadding(Ui.dp(this, 4), Ui.dp(this, 2),
+                Ui.dp(this, 4), Ui.dp(this, 8));
+        body.addView(prompt, Ui.matchWrap());
+
+        List<AiDb.Item> quizzes = new ArrayList<>();
         try {
-            due = db.listDueSrs().size();
-            total = db.listSrsAll().size();
+            quizzes = aiDb.listItemSummaries(AiDb.KIND_QUIZ, null, null);
         } catch (Exception ignored) {
         }
 
-        LinearLayout quizCard = Ui.card(this);
-        TextView quizTitle = new TextView(this);
-        quizTitle.setText("\uD83C\uDFA4  Offline Quiz");
-        quizTitle.setTextSize(17f);
-        quizTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        quizTitle.setTextColor(Ui.INK);
-        quizCard.addView(quizTitle, Ui.matchWrap());
+        if (quizzes.isEmpty()) {
+            LinearLayout emptyCard = Ui.card(this);
+            TextView emptyTitle = new TextView(this);
+            emptyTitle.setText("Library me abhi koi quiz nahi hai");
+            emptyTitle.setTextSize(16f);
+            emptyTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            emptyTitle.setTextColor(Ui.INK);
+            emptyTitle.setGravity(Gravity.CENTER);
+            emptyCard.addView(emptyTitle, Ui.matchWrap());
 
-        TextView quizSub = new TextView(this);
-        quizSub.setText(due > 0
-                ? "Revision Bank ke " + due + " due sawal awaaz se khelo. "
-                + "Internet ki zaroorat nahi."
-                : total > 0
-                ? "Revision Bank ke sawal awaaz se khelo (practice). "
-                + "Internet ki zaroorat nahi."
-                : "GK, Science aur Maths ke sawal awaaz se khelo. "
-                + "Internet ki zaroorat nahi.");
-        quizSub.setTextSize(13f);
-        quizSub.setTextColor(Ui.MUTED);
-        quizSub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
-        quizCard.addView(quizSub, Ui.matchWrap());
+            TextView emptySub = new TextView(this);
+            emptySub.setText("Pehle Chats me Quiz Maker skill se ek quiz "
+                    + "banao - wo Library me save ho jayega. Phir yahan "
+                    + "Play me wahi quiz chun kar awaaz se khelo.");
+            emptySub.setTextSize(13f);
+            emptySub.setTextColor(Ui.MUTED);
+            emptySub.setGravity(Gravity.CENTER);
+            emptySub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
+            emptyCard.addView(emptySub, Ui.matchWrap());
 
-        TextView startBtn = Ui.button(this, "\u25B6  Quiz shuru karo", Ui.ACCENT);
-        startBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onStartQuizTapped();
+            TextView libraryBtn = Ui.button(this, "Open Library", Ui.ACCENT);
+            libraryBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startActivity(new Intent(PlayActivity.this,
+                            LibraryActivity.class));
+                }
+            });
+            emptyCard.addView(libraryBtn, Ui.matchWrap());
+
+            LinearLayout.LayoutParams emptyLp = Ui.matchWrap();
+            emptyLp.topMargin = Ui.dp(this, 10);
+            body.addView(emptyCard, emptyLp);
+            setStatus("Library me quiz banao, phir yahan khelo");
+            refreshControls();
+            return;
+        }
+
+        for (final AiDb.Item quiz : quizzes) {
+            LinearLayout card = Ui.card(this);
+
+            TextView title = new TextView(this);
+            title.setText(quiz.title == null || quiz.title.trim().isEmpty()
+                    ? "Untitled quiz" : quiz.title);
+            title.setTextSize(16f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setTextColor(Ui.INK);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(title, Ui.matchWrap());
+
+            String sub = "Library quiz";
+            if (quiz.folder != null && !quiz.folder.trim().isEmpty()) {
+                sub += "  •  " + quiz.folder.trim();
             }
-        });
-        quizCard.addView(startBtn, Ui.matchWrap());
-        LinearLayout.LayoutParams cardLp = Ui.matchWrap();
-        cardLp.topMargin = Ui.dp(this, 6);
-        body.addView(quizCard, cardLp);
-
-        LinearLayout soonCard = Ui.card(this);
-        TextView soonTitle = new TextView(this);
-        soonTitle.setText("More games coming soon");
-        soonTitle.setTextSize(15f);
-        soonTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        soonTitle.setTextColor(Ui.MUTED);
-        soonCard.addView(soonTitle, Ui.matchWrap());
-        TextView soonSub = new TextView(this);
-        soonSub.setText("Naye offline voice games jald aa rahe hain.");
-        soonSub.setTextSize(13f);
-        soonSub.setTextColor(Ui.MUTED);
-        soonSub.setPadding(0, Ui.dp(this, 4), 0, 0);
-        soonCard.addView(soonSub, Ui.matchWrap());
-        soonCard.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Ui.toast(PlayActivity.this, "More games coming soon");
+            if (quiz.source != null && !quiz.source.trim().isEmpty()) {
+                sub += "  •  " + quiz.source.trim();
             }
-        });
-        LinearLayout.LayoutParams soonLp = Ui.matchWrap();
-        soonLp.topMargin = Ui.dp(this, 12);
-        body.addView(soonCard, soonLp);
+            TextView subView = new TextView(this);
+            subView.setText(sub);
+            subView.setTextSize(12f);
+            subView.setTextColor(Ui.MUTED);
+            subView.setSingleLine(true);
+            subView.setEllipsize(TextUtils.TruncateAt.END);
+            subView.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+            card.addView(subView, Ui.matchWrap());
 
-        setStatus("Game chuno - sab kuch offline chalta hai");
+            TextView playBtn = Ui.button(this, "\u25B6  Ye quiz khelo", Ui.ACCENT);
+            playBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    onStartQuizTapped(quiz);
+                }
+            });
+            card.addView(playBtn, Ui.matchWrap());
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    onStartQuizTapped(quiz);
+                }
+            });
+
+            LinearLayout.LayoutParams cardLp = Ui.matchWrap();
+            cardLp.topMargin = Ui.dp(this, 10);
+            body.addView(card, cardLp);
+        }
+
+        setStatus("Ek quiz chuno - sab kuch offline chalta hai");
         refreshControls();
     }
 
-    private void onStartQuizTapped() {
+    private void onStartQuizTapped(AiDb.Item quiz) {
+        if (quiz == null) return;
+        selectedQuizId = quiz.id;
+        selectedQuizTitle = quiz.title == null ? "" : quiz.title;
         if (!hasMicPermission() && Build.VERSION.SDK_INT >= 23) {
             // Voice is the main input, but a denial must not block
             // the game: onRequestPermissionsResult starts it anyway
@@ -327,16 +378,23 @@ public class PlayActivity extends Activity {
 
     // ------------------------------------------------------------------ quiz
 
+    /** Starts the explicitly chosen Library quiz - and only that one. */
     private void startQuiz() {
         if (destroyed || paused) return;
-        questions = loadQuestions();
+        if (selectedQuizId <= 0) {
+            renderMenu();
+            return;
+        }
+        questions = loadChosenQuiz();
         pos = 0;
         score = 0;
         streak = 0;
         bestStreak = 0;
         endRecorded = false;
         if (questions.isEmpty()) {
-            Ui.toast(this, "Sawal nahi mile");
+            Ui.toast(this, "Ye quiz khali hai ya Library se hat gaya hai");
+            selectedQuizId = -1;
+            selectedQuizTitle = "";
             renderMenu();
             return;
         }
@@ -345,76 +403,44 @@ public class PlayActivity extends Activity {
     }
 
     /**
-     * SRS due cards first, then all SRS cards, then the built-in
-     * bank. Capped at QUIZ_LENGTH so one game stays short.
+     * Loads the chosen premade quiz from the Library (AiDb KIND_QUIZ,
+     * QuizUtil JSON). Questions with fewer than two usable options,
+     * or whose correct option is blank, are skipped. All remaining
+     * questions of the chosen quiz are played, in order.
      */
-    private List<Question> loadQuestions() {
+    private List<Question> loadChosenQuiz() {
         List<Question> out = new ArrayList<>();
+        AiDb.Item item = null;
         try {
-            List<AppDb.ReviewItem> due = db.listDueSrs();
-            List<AppDb.ReviewItem> source = !due.isEmpty()
-                    ? due : db.listSrsAll();
-            for (AppDb.ReviewItem item : source) {
-                Question q = fromReviewItem(item);
-                if (q != null) out.add(q);
-                if (out.size() >= QUIZ_LENGTH) break;
-            }
-            if (!out.isEmpty()) {
-                quizSource = !due.isEmpty()
-                        ? "Revision Bank (due)" : "Revision Bank (practice)";
-                return out;
-            }
+            item = aiDb.getItem(selectedQuizId);
         } catch (Exception ignored) {
-            out.clear();
         }
-        List<Question> bank = builtinBank();
-        Collections.shuffle(bank);
-        quizSource = "Offline GK / Science / Maths";
-        return new ArrayList<>(
-                bank.subList(0, Math.min(QUIZ_LENGTH, bank.size())));
-    }
-
-    /** Converts an SRS card; null when its options are unusable. */
-    private Question fromReviewItem(AppDb.ReviewItem item) {
-        if (item == null || item.question == null
-                || item.question.trim().isEmpty()) return null;
-        List<String> options = new ArrayList<>();
-        try {
-            if (item.options != null && !item.options.trim().isEmpty()) {
-                JSONArray arr = new JSONArray(item.options);
-                for (int i = 0; i < arr.length() && options.size() < 4; i++) {
-                    String o = arr.optString(i, "").trim();
-                    if (!o.isEmpty()) options.add(o);
+        if (item == null || !AiDb.KIND_QUIZ.equals(item.kind)) return out;
+        quizSource = item.title == null || item.title.trim().isEmpty()
+                ? "Library quiz" : item.title.trim();
+        for (QuizUtil.Question q : QuizUtil.parseQuiz(item.content)) {
+            if (q.question == null || q.question.trim().isEmpty()) continue;
+            List<String> options = new ArrayList<>();
+            int correct = -1;
+            if (q.options != null) {
+                for (int i = 0; i < q.options.length; i++) {
+                    String o = q.options[i] == null ? "" : q.options[i].trim();
+                    if (o.isEmpty()) continue;
+                    if (i == q.correctIndex) correct = options.size();
+                    options.add(o);
                 }
             }
-        } catch (Exception ignored) {
-            return null;
+            if (options.size() < 2 || correct < 0) continue;
+            Question question = new Question(
+                    item.folder == null || item.folder.trim().isEmpty()
+                            ? "Library quiz" : item.folder.trim(),
+                    q.question.trim(),
+                    options.toArray(new String[0]), correct);
+            question.explanation = q.explanation;
+            out.add(question);
         }
-        if (options.size() < 2) return null;
-        String answer = item.answer == null ? "" : item.answer.trim();
-        int correct = -1;
-        for (int i = 0; i < options.size(); i++) {
-            if (options.get(i).equalsIgnoreCase(answer)) {
-                correct = i;
-                break;
-            }
-        }
-        if (correct < 0 && answer.length() == 1) {
-            int idx = "ABCDabcd".indexOf(answer.charAt(0)) % 4;
-            if (idx >= 0 && idx < options.size()) correct = idx;
-        }
-        if (correct < 0) return null;
-        Question q = new Question(
-                item.topic == null || item.topic.trim().isEmpty()
-                        ? "Revision" : item.topic.trim(),
-                item.question.trim(),
-                options.toArray(new String[0]),
-                correct);
-        q.srsId = item.id;
-        q.explanation = item.explanation;
-        return q;
+        return out;
     }
-
     private void renderQuestion() {
         Question q = questions.get(pos);
         body.removeAllViews();
@@ -520,7 +546,7 @@ public class PlayActivity extends Activity {
     private void onMicTapped() {
         if (phase == PHASE_MENU || phase == PHASE_END) {
             Ui.toast(this, phase == PHASE_MENU
-                    ? "Pehle quiz shuru karo" : "Phir se khelo ya menu jao");
+                    ? "Pehle Library se ek quiz chuno" : "Phir se khelo ya menu jao");
             return;
         }
         int state = engine.getState();
@@ -600,12 +626,6 @@ public class PlayActivity extends Activity {
             if (streak > bestStreak) bestStreak = streak;
         } else {
             streak = 0;
-        }
-        if (q.srsId > 0) {
-            try {
-                db.gradeSrs(q.srsId, correct);
-            } catch (Exception ignored) {
-            }
         }
         // Colour the options: green = correct, red = wrong pick.
         for (int i = 0; i < optionBtns.size(); i++) {
@@ -973,86 +993,4 @@ public class PlayActivity extends Activity {
         return b.toString().trim().replaceAll("\\s+", " ");
     }
 
-    // ------------------------------------------------------- built-in bank
-
-    /**
-     * Offline fallback bank: GK / science / maths, Hindi-English mix.
-     * Correct answers are spread across A-D on purpose.
-     */
-    static List<Question> builtinBank() {
-        List<Question> bank = new ArrayList<>();
-        bank.add(new Question("GK", "Bharat ki rajdhani kaun si hai?",
-                new String[]{"Mumbai", "New Delhi", "Kolkata", "Chennai"}, 1));
-        bank.add(new Question("Science", "Paani ka chemical formula kya hai?",
-                new String[]{"CO2", "O2", "H2O", "NaCl"}, 2));
-        bank.add(new Question("Maths", "15 guna 4 kitna hota hai?",
-                new String[]{"45", "50", "55", "60"}, 3));
-        bank.add(new Question("GK", "Suraj kis disha se nikalta hai?",
-                new String[]{"Purab", "Paschim", "Uttar", "Dakshin"}, 0));
-        bank.add(new Question("Science",
-                "Sabse bada grah (planet) kaun sa hai?",
-                new String[]{"Mars", "Earth", "Jupiter", "Saturn"}, 2));
-        bank.add(new Question("GK", "Taj Mahal kis shahar mein hai?",
-                new String[]{"Delhi", "Agra", "Jaipur", "Lucknow"}, 1));
-        bank.add(new Question("Maths", "100 ko 4 se bhaag dein to kya milega?",
-                new String[]{"20", "40", "25", "50"}, 2));
-        bank.add(new Question("Science",
-                "Ped-paudhe suraj ki roshni se khana banate hain, "
-                        + "is process ko kya kehte hain?",
-                new String[]{"Respiration", "Photosynthesis",
-                        "Evaporation", "Digestion"}, 1));
-        bank.add(new Question("GK", "Bharat ko azaadi kis saal mili?",
-                new String[]{"1945", "1946", "1947", "1950"}, 2));
-        bank.add(new Question("Maths", "Sabse chhoti prime number kaun si hai?",
-                new String[]{"1", "2", "3", "5"}, 1));
-        bank.add(new Question("Maths",
-                "Ek triangle ke teeno konon ka yog kitna hota hai?",
-                new String[]{"90 degree", "180 degree",
-                        "270 degree", "360 degree"}, 1));
-        bank.add(new Question("Science",
-                "Hum saans mein kaun si gas andar lete hain?",
-                new String[]{"Carbon dioxide", "Nitrogen",
-                        "Oxygen", "Hydrogen"}, 2));
-        bank.add(new Question("GK",
-                "Bharat ke pehle Pradhan Mantri kaun the?",
-                new String[]{"Mahatma Gandhi", "Jawaharlal Nehru",
-                        "Sardar Patel", "Dr Rajendra Prasad"}, 1));
-        bank.add(new Question("Maths", "81 ka vargmool (square root) kya hai?",
-                new String[]{"7", "8", "9", "11"}, 2));
-        bank.add(new Question("Science",
-                "Laal grah (Red Planet) kisey kehte hain?",
-                new String[]{"Venus", "Mars", "Mercury", "Neptune"}, 1));
-        bank.add(new Question("GK", "Japan ki mudra (currency) kya hai?",
-                new String[]{"Won", "Yuan", "Yen", "Ringgit"}, 2));
-        bank.add(new Question("Science",
-                "Paani kitne degree Celsius par ubalta hai?",
-                new String[]{"80 degree", "90 degree",
-                        "100 degree", "120 degree"}, 2));
-        bank.add(new Question("Maths", "7 guna 8 kitna hota hai?",
-                new String[]{"54", "56", "63", "48"}, 1));
-        bank.add(new Question("GK",
-                "Duniya ka sabse bada mahasagar (ocean) kaun sa hai?",
-                new String[]{"Atlantic", "Indian", "Arctic", "Pacific"}, 3));
-        bank.add(new Question("Science",
-                "Sone (Gold) ka chemical symbol kya hai?",
-                new String[]{"Gd", "Au", "Ag", "Go"}, 1));
-        bank.add(new Question("GK", "Rajasthan ki rajdhani kaun si hai?",
-                new String[]{"Jodhpur", "Udaipur", "Jaipur", "Kota"}, 2));
-        bank.add(new Question("Maths", "45 aur 37 ka yog kitna hai?",
-                new String[]{"72", "82", "92", "78"}, 1));
-        bank.add(new Question("Science",
-                "Dharti ka ekmatra prakritik upagrah (satellite) kaun sa hai?",
-                new String[]{"Mars", "Chand (Moon)", "Suraj", "ISS"}, 1));
-        bank.add(new Question("GK",
-                "Bharat ki sabse lambi nadi kaun si hai?",
-                new String[]{"Yamuna", "Godavari", "Ganga", "Brahmaputra"}, 2));
-        bank.add(new Question("Science",
-                "Suraj ki roshni se kaun sa vitamin milta hai?",
-                new String[]{"Vitamin A", "Vitamin B",
-                        "Vitamin C", "Vitamin D"}, 3));
-        bank.add(new Question("GK",
-                "Computer ka dimaag kisey kehte hain?",
-                new String[]{"Monitor", "CPU", "Keyboard", "Mouse"}, 1));
-        return bank;
-    }
 }
